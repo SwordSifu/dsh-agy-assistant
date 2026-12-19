@@ -1,0 +1,159 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { lstat, mkdtemp, readFile, realpath, rmdir } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+
+// Windows CLI 1.5.32, verified Google LLC signature. Re-test policy before adding a new build.
+const digest = 'bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a'
+const deny = ['read_file', 'write_file', 'command', 'mcp', 'read_url', 'execute_url', 'download_url']
+export const settings = JSON.stringify({
+  useG1Credits: false, allowNonWorkspaceAccess: false, toolPermission: 'request-review', trustedWorkspaces: [],
+  permissions: { allow: [], ask: [], deny: deny.map(action => `${action}(*)`) },
+})
+const keep = new Set('systemroot windir homedrive homepath userprofile appdata localappdata username temp tmp path pathext comspec programdata programfiles processor_architecture'.split(' '))
+async function checkedBinary(signal) {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw Error('仅支持已验证的 Windows agy 1.5.32。')
+  const file = join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
+  const hash = createHash('sha256')
+  try {
+    for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
+  } catch { signal.throwIfAborted(); throw Error('无法读取官方 CLI，请检查本机 agy 安装。') }
+  if (hash.digest('hex') !== digest) throw Error('agy 版本或摘要变化，已停止。请先重新验证 CLI 签名与权限。')
+  return file
+}
+
+// Accept only the local CLI's known preference shapes, never merge user JSON into argv.
+function compatible(text,home) {
+  let config
+  try { config=JSON.parse(text) } catch { return false }
+  if (!config || typeof config!=='object' || Array.isArray(config)) return false
+  // Only one object is allowed; count key tokens too, since JSON.parse drops duplicate keys.
+  const keys=Object.keys(config)
+  if ((text.match(/"(?:[^"\\]|\\.)*"\s*:/g)??[]).length!==keys.length) return false
+  return keys.every(key=>{
+    const value=config[key]
+    if (key==='colorScheme') return ['light','dark'].includes(value)
+    if (key==='model') return typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9 ()_.-]{0,95}$/.test(value)
+    if (key==='trustedWorkspaces') return Array.isArray(value) && (value.length===0 || (value.length===1 && value[0]===home))
+    return false
+  })
+}
+
+export async function checkCustomizations(home=homedir()) {
+  const root = join(home, '.gemini')
+  for (const file of ['antigravity-cli/settings.json', 'config/hooks.json', 'config/mcp_config.json', 'antigravity-cli/hooks.json', 'antigravity-cli/mcp_config.json']) {
+    const path=join(root,file)
+    const info = await lstat(path).catch(e => { if (e.code !== 'ENOENT') throw e })
+    if (!info || (info.isFile() && !info.size)) continue
+    if (file==='antigravity-cli/settings.json' && info.isFile() && info.size<=16384) {
+      const raw=await readFile(path)
+      if (raw.length<=16384 && raw.equals(Buffer.from(raw.toString())) && compatible(raw.toString(),home)) continue
+    }
+    throw Error(`检测到自定义 ${file}；未验证其影响，拒绝委派。`)
+  }
+}
+
+export async function scratch(fn) {
+  const parent = await realpath(tmpdir())
+  const dir = await mkdtemp(join(parent, 'dsh-agy-'))
+  try { return await fn(dir) }
+  finally {
+    // Only remove our original empty directory, never walk or recursively delete unexpected files.
+    if (dirname(dir) !== parent || await realpath(dir) !== dir) throw Error('临时目录身份发生变化；未清理。')
+    await rmdir(dir).catch(() => { throw Error(`临时目录非空或被占用，需检查：${dir}`) })
+  }
+}
+
+// Keep the process deadline outside print mode (startup, handshake and shutdown).
+const queryMs = 18_000
+const printSeconds = [75, 75, 75, 180, 300, 300] // manual, then L1–L5
+export function deadlines(difficulty = 0) {
+  const seconds = printSeconds[difficulty]
+  const processMs = seconds * 1000 + 15_000
+  return { print: `${seconds}s`, processMs, toolMs: 2 * queryMs + processMs + 14_000 }
+}
+
+export function streamArgs(model, difficulty) {
+  return ['--settings', settings, '--mode', 'plan', '--sandbox', '--disable-slash-commands',
+    '--model', model, '--print-timeout', deadlines(difficulty).print, '--input-format', 'stream-json', '--output-format', 'stream-json']
+}
+
+// Do not put material in argv. Wait for the official client's init before sending exactly one turn.
+export function turn(model, cwd, message, onStep) {
+  let initialized = false, answer
+  return {
+    line(raw, send) {
+      let event
+      try { event = JSON.parse(raw) } catch { throw Error('agy 事件格式不兼容。') }
+      if (answer) throw Error('agy 返回多余事件。')
+      if (!initialized) {
+        const init = event.init
+        if (event.event !== 'init' || init?.model !== model || init.permission_mode !== 'request-review' || resolve(init.cwd) !== cwd) {
+          throw Error('CLI 模型、目录或权限模式不匹配，未发送材料。')
+        }
+        initialized = true
+        send(JSON.stringify({ event: 'user', message: { content: message } }) + '\n')
+      } else if (event.event === 'step_update') {
+        const step = event.step_update
+        if (step.step_type === 'tool' || step.tool_info || step.subagent_info || step.tool_name) {
+          if (!onStep) throw Error('检测到额外工具尝试，已中止；请检查 CLI 记录。')
+          onStep(step)
+        }
+      } else if (event.event === 'result') {
+        answer = event.result
+      } else throw Error('收到不支持的 agy 事件。')
+    },
+    result() {
+      if (answer?.status !== 'SUCCESS' || answer.num_turns !== 1 || typeof answer.response !== 'string' || !answer.response.trim()) {
+        throw Error('agy 未完成单轮任务，不自动重试。')
+      }
+      return answer
+    },
+  }
+}
+
+export async function run(sp, cwd, args, signal, protocol) {
+  signal = AbortSignal.any([signal, AbortSignal.timeout(protocol ? deadlines(protocol.difficulty).processMs : queryMs)])
+  signal.throwIfAborted()
+  const file = await checkedBinary(signal)
+  await checkCustomizations()
+  const env = Object.fromEntries(Object.keys(process.env).filter(k => !keep.has(k.toLowerCase())).map(k => [k, undefined]))
+  signal.throwIfAborted()
+  const job = sp.spawn({ argv: [file, ...args], cwd, env, signal, graceMs: 800,
+    stdio: { stdin: protocol ? 'pipe' : 'ignore', stdout: 'pipe', stderr: { maxBytes: 2048 } } })
+  const done = job.done
+  const read = async () => {
+    let text = '', size = 0
+    job.stdout.setEncoding('utf8')
+    for await (const chunk of job.stdout) {
+      signal.throwIfAborted()
+      size += Buffer.byteLength(chunk)
+      if (size > 2_000_000) throw Error('agy 输出过长，已停止。')
+      text += chunk
+      if (protocol) {
+        const lines = text.split('\n'); text = lines.pop()
+        for (const line of lines) if (line.trim()) {
+          if (!job.stdin.writableEnded) await checkCustomizations()
+          signal.throwIfAborted()
+          protocol.line(line, data => job.stdin.end(data))
+        }
+      }
+    }
+    if (protocol && text.trim()) throw Error('agy 事件被截断。')
+    return text
+  }
+  job.stdin?.on('error', () => job.terminate())
+  const output = read()
+  try {
+    const [{ exitCode }, text] = await Promise.all([done, output])
+    signal.throwIfAborted()
+    if (exitCode !== 0) throw Error(`agy 退出码 ${exitCode}，请检查登录、模型和额度。未自动重试。`)
+    return protocol ? protocol.result() : text
+  } finally {
+    job.terminate()
+    await Promise.allSettled([done, output])
+    await job.waitForExit()
+    signal.throwIfAborted()
+  }
+}

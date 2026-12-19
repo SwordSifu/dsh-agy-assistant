@@ -1,0 +1,223 @@
+import { win32 } from 'node:path'
+import { checkCustomizations, deadlines, run, scratch, streamArgs, turn } from './cli.js'
+import { buildTask, catalog, report, usage } from './policy.js'
+import { defaults, route, validateSettings } from './router.js'
+import { registerProvider } from './provider.js'
+import { createStatistics } from './statistics.js'
+import { QuotaStop } from './router.js'
+
+export const name = 'agy-assistant'
+export const inject = ['tools','subprocess','sandboxPolicy','subagents','systemPrompt','sessionProjections','workingDirectory']
+const manual = 'Manual mode only, only on explicit user request. Sends sanitized material to Google and consumes plan quota. No project access. Never retry automatically.'
+const descriptions = {
+  stats:'Show recent delegation outcomes, model choices, elapsed time and reported tokens for this session only. Local, no inference.',
+  usage:'Check Antigravity plan quota without inference.', models:'List supported Antigravity model and effort IDs without inference.',
+  review:`Review inline code or a diff. ${manual}`, delegate:`Request an engineering design and test plan, not edits. ${manual}`,
+  preview:'Preview routing in the configured workspace. Checks model availability and quota only; never sends material.',
+  assist:'Only when enabled for this workspace: start one background engineering consultation in Google Antigravity using plan quota. Continue independent work, verify its answer; do not retry.',
+  status:'Check this session’s active Antigravity stage, elapsed time, model and local submission state without contacting Google.', cancel:'Cancel this session’s Antigravity task. Already submitted work may consume quota.',
+}
+const titles = {stats:'本会话委派统计',usage:'查询套餐额度',models:'列出可选模型',review:'审查代码',delegate:'工程方案',assist:'自动委派',preview:'仅预览选型',status:'任务状态',cancel:'取消委派'}
+const material = {type:'string',description:'Authorized sanitized inline engineering question or code only (≤24000 UTF-8 bytes). No secrets, personal data, files, prompts or chat history.'}
+const difficulty = {type:'integer',minimum:1,maximum:5,description:'1 light, 2 routine, 3 complex, 4 difficult, 5 long-horizon design.'}
+const manualFields = {material,model:{type:'string',description:'Exact model ID; omit for configured default.'},background:{type:'boolean',description:'Use DSH asynchronous delivery instead of waiting.'}}
+const fields = {review:manualFields,delegate:manualFields,assist:{material,difficulty,kind:{type:'string',enum:['review','delegate']}},preview:{difficulty}}
+const isTask = kind => ['assist','review','delegate'].includes(kind)
+
+// Keep no message content. Replay of the current turn also enforces the limit across plugin reloads.
+export const initialTurn = () => ({turn:null,user:false,first:null})
+export function foldTurn(state, event) {
+  if (event.type === 'turn/start') return {...initialTurn(),turn:event.data.turn}
+  if (event.type === 'turn/end') return initialTurn()
+  if (state.turn === null) return state
+  if (event.type === 'user/message' && event.data.source?.kind === 'user' && !state.user) return {...state,user:true}
+  if (event.type === 'tool/call' && event.data.name === 'agy_assist' && !state.first) return {...state,first:event.data.callId}
+  return state
+}
+function validate(kind,args) {
+  if (!Object.hasOwn(descriptions,kind) || !args || typeof args !== 'object' || Array.isArray(args) ||
+    Object.keys(args).some(k=>!Object.hasOwn(fields[kind] ?? {},k)) ||
+    (args.background !== undefined && typeof args.background !== 'boolean') ||
+    (kind === 'assist' && !['review','delegate'].includes(args.kind)) ||
+    (['assist','preview'].includes(kind) && (!Number.isInteger(args.difficulty) || args.difficulty < 1 || args.difficulty > 5))) throw Error('不支持的 agy 参数。')
+  if (isTask(kind)) return buildTask(kind === 'assist' ? args.kind : kind,args.material)
+}
+function readSettings(config) {
+  return validateSettings(Object.fromEntries(Object.keys(defaults).map(key => {
+    const field = config[key]
+    return [key, field === undefined ? defaults[key] : typeof field?.get === 'function' ? field.get() : field]
+  })))
+}
+function inScope(ctx,session,settings) {
+  if (!session || !settings.workspace || ctx.workingDirectory.host(session)) return false
+  const cwd = ctx.workingDirectory.get(session)
+  // No prefix matching, globbing, case folding, junction expansion or filesystem access.
+  const clean = path => win32.normalize(path).replace(/\\$/, '')
+  return typeof cwd === 'string' && win32.isAbsolute(cwd) && clean(cwd) === clean(settings.workspace)
+}
+function guard(ctx,session) {
+  if (!session || ctx.sandboxPolicy.resolve({session}).mode !== 'danger-full-access') throw Error('当前会话策略不支持此插件（仅限完全访问）。')
+  if (ctx.workingDirectory?.host(session)) throw Error('不支持远程工作区。')
+}
+function permission(ctx,agent,kind,settings) {
+  const session = agent?.session
+  guard(ctx,session)
+  if (agent.options?.subagentDepth > 0 || session.header?.delegationDepth > 0 || session.header?.origin === 'subagent') throw Error('请由主会话发起委派。')
+  if (kind === 'assist' || kind === 'preview') {
+    if (settings.mode === 'manual' || !inScope(ctx,session,settings)) throw Error('当前工作区未启用此方式。')
+    if (kind === 'assist' && settings.mode === 'preview') throw Error('只预览模式不发送材料，请使用 agy_preview。')
+  } else if (settings.mode !== 'manual') throw Error('仅手动模式允许直接指定委派。')
+}
+
+export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCustomizations,settings=defaults,recheck=()=>{},record}={}) {
+  const message = validate(kind,args)
+  signal.throwIfAborted()
+  record?.stage('preflight')
+  await preflight()
+  signal.throwIfAborted()
+  return scratch(async cwd => {
+    const call = (argv,protocol) => { signal.throwIfAborted(); return invoke(sp,cwd,argv,signal,protocol) }
+    const quota = async () => usage(await call(['usage','--json']))
+    if (kind === 'usage') return report(await quota())
+    record?.stage('catalog')
+    const models = catalog(await call(['models']))
+    if (kind === 'models') return `CLI 可用目录（默认 ${settings.defaultModel}，实际委派另受策略限制）：\n${models.join('\n')}`
+    if (args.model !== undefined && !models.includes(args.model)) throw Error('模型不可用，请先用 agy_models 查询。')
+    record?.stage('quota')
+    const quotas=await quota()
+    record?.stage('routing')
+    const decision = route({settings,models,quotas,difficulty:args.difficulty,model:args.model,automatic:kind==='assist'||kind==='preview'})
+    const {model,reason,band} = decision
+    const label = `${model} · ${reason} · ${band}`
+    if (kind === 'preview') return `仅预览 · ${label} · 未发送材料`
+    record?.select(decision)
+    recheck()
+    record?.stage('handshake')
+    const protocol = turn(model,cwd,message)
+    const result = await call(streamArgs(model,args.difficulty),{
+      difficulty: args.difficulty,
+      line: (raw,send) => protocol.line(raw,data=>{
+        signal.throwIfAborted(); recheck()
+        record?.stage('submit'); send(data); record?.submitted()
+      }),
+      result: () => protocol.result(),
+    })
+    signal.throwIfAborted()
+    const tokens = result.usage?.total_tokens
+    record?.tokens(tokens); record?.stage('cleanup')
+    const text = result.response.trim()
+    return `Antigravity · ${label} · ${Number.isSafeInteger(tokens)?tokens:'?'} tokens · 外部建议，需核验\n` + (text.length > 12000 ? text.slice(0,12000)+'\n[已截断]' : text)
+  })
+}
+
+export function apply(ctx,config={},deps={}) {
+  const stats = createStatistics()
+  const stop = new AbortController(), active = new Set(), used = new WeakMap()
+  let busy
+  function track(work) {
+    active.add(work)
+    const finish = () => active.delete(work)
+    work.then(finish,finish)
+    return work
+  }
+  async function execute(agent,job,signal) {
+    const {kind,args,settings,slot,record} = job
+    const combined = AbortSignal.any([signal,stop.signal,slot.cancel.signal])
+    function recheck() {
+      combined.throwIfAborted()
+      record.stage('authorization')
+      permission(ctx,agent,kind,settings)
+      if (JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，未发送材料。')
+    }
+    try {
+      recheck()
+      const text=await track(perform(ctx.subprocess,kind,args,combined,{...deps,settings,record,recheck}))
+      combined.throwIfAborted()
+      record.finish('成功')
+      return text
+    } catch (error) {
+      if (error instanceof QuotaStop) record.stage(error.stage)
+      record.finish(combined.aborted?'取消':error instanceof QuotaStop?'额度保护':'失败')
+      throw error
+    }
+  }
+  const backend = ctx.subagents && registerProvider(ctx,execute)
+  ctx.effect(()=>async()=>{
+    stop.abort()
+    try { await backend?.dispose() } finally { await Promise.allSettled([...active]) }
+  })
+  ctx.systemPrompt?.section({name:'local-agy-assistant',order:825,interpolate:false,text:({session})=>{
+    try {
+      const settings = readSettings(config)
+      if (stop.signal.aborted || settings.mode==='manual' || session?.header?.origin==='subagent' || !inScope(ctx,session,settings)) return ''
+      guard(ctx,session)
+      if (settings.mode==='preview') return 'For a worthwhile independent engineering review, use agy_preview with difficulty only. Do not send material.'
+      return `Antigravity ${settings.mode}: for a new user engineering request, optionally use agy_assist once for independent review or planning if valuable. Only authorized sanitized excerpts from this workspace; skip private, irrelevant or uncertain material, trivial tasks, and user opt-outs. Never send history, credentials or memory. On refusal, quota limits or failure continue independently; never retry or substitute another service.`
+    } catch { return '' }
+  }})
+  async function dispatch(kind,args,exec) {
+    const {agent,signal,callId} = exec, session = agent?.session
+    stop.signal.throwIfAborted()
+    guard(ctx,session)
+    if (kind==='stats') { validate(kind,args); return stats.report(session) }
+    if (kind==='cancel'||kind==='status') {
+      validate(kind,args)
+      if (!busy || busy.session!==session) return '本会话没有运行中的委派。'
+      const progress=busy.record.progress()
+      if (kind==='status') return `Antigravity · ${busy.cancel.signal.aborted?'取消中 · ':''}${progress}`
+      if (busy.cancel.signal.aborted) return `取消中 · ${progress}`
+      busy.cancel.abort(); return `已请求取消 · ${progress}。已发生的消耗无法撤回。`
+    }
+    const settings = readSettings(config)
+    if (isTask(kind)||kind==='preview') permission(ctx,agent,kind,settings)
+    validate(kind,args)
+    if (!isTask(kind)) return perform(ctx.subprocess,kind,args,AbortSignal.any([signal,stop.signal]),{...deps,settings})
+    if (busy) throw Error('已有委派，请等待结束或停止已有任务。')
+    if (kind==='assist') {
+      const state = deps.projection?.stateOf(session)
+      if (!state?.user || !callId || state.first!==callId || state.turn===null || used.get(session)===state.turn) throw Error('每个有用户新消息的轮次仅允许首次自动委派。')
+      used.set(session,state.turn)
+    }
+    const record=stats.begin(session,args.kind??kind,kind==='assist',args.difficulty)
+    const slot = busy = {session,cancel:new AbortController(),record}
+    const release = terminal => {
+      record.finish(terminal?.stopReason==='aborted'||slot.cancel.signal.aborted||stop.signal.aborted||signal.aborted?'取消':'失败')
+      if (busy===slot) busy=undefined
+    }
+    const job = {kind,args:{...args},settings,slot,record}
+    let handedOff = false
+    try {
+      if (args.background || kind==='assist') {
+        if (!backend) throw Error('当前没有后台委派能力。')
+        const receipt = await backend.start(agent,job,AbortSignal.any([signal,stop.signal,slot.cancel.signal]),release,slot.cancel.signal)
+        handedOff=true
+        return receipt
+      }
+      return await execute(agent,job,signal)
+    } finally { if (!handedOff) release() }
+  }
+  // The settings page uses the same local-session guard, preflight and cleanup as agy_usage.
+  ctx.inject?.(['commands'], child => child.commands.register({
+    name:'agy-usage', description:'查看 Antigravity 剩余额度，不发起推理', recordInput:false,
+    async handler({agent,signal,rawInput}) {
+      if (rawInput.trim()) return {kind:'error',text:'用法：/agy-usage'}
+      try { guard(ctx,agent?.session) }
+      catch { return {kind:'error',text:'请使用本地完全访问会话。'} }
+      try {
+        const text=await track(dispatch('usage',{}, {agent,signal}))
+        return {kind:'success',text}
+      } catch { return {kind:'error',text:'额度查询失败，请检查 agy 登录和网络。'} }
+    },
+  }))
+  for (const [kind,description] of Object.entries(descriptions)) {
+    const task = isTask(kind)
+    ctx.tools.register({
+      name:`agy_${kind}`,description,
+      parameters:{type:'object',additionalProperties:false,properties:fields[kind]??{},required:kind==='assist'?['kind','difficulty','material']:task?['material']:kind==='preview'?['difficulty']:[]},
+      output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
+      timeoutMs:task ? deadlines(kind==='assist' ? 5 : 0).toolMs : 45000,
+      presentCall() { return {card:'generic',title:`Antigravity · ${titles[kind]}${task?' · 发送至 Google，消耗套餐':''}`,kind:task||kind==='cancel'?'other':'read'} },
+      execute(args,exec){return track(dispatch(kind,args,exec))},
+    })
+  }
+}

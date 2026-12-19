@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity 工程助手",
+    "description": "通过 Windows CLI 审查代码或拟定方案。默认仅手动。点「配置」填工作区，保存「只预览」后在聊天中用 agy_preview 模拟选型。另行授权自动委派后可向 Google 发送脱敏材料并消耗套餐额度。"
+  }
+}

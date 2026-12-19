@@ -1,0 +1,17 @@
+{
+  "name": "@local/dsh-agy-assistant",
+  "version": "0.6.0-dev.4",
+  "engines": { "dsh": "^0.3.0-rc.1" },
+  "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/SwordSifu/dsh-agy-assistant.git" },
+  "keywords": ["dsh-plugin", "antigravity", "code-review"],
+  "type": "module",
+  "description": "Antigravity engineering assistant with quota-aware background delegation for DSH Desktop",
+  "exports": { ".": "./config.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
+  "files": ["index.js", "config.js", "router.js", "provider.js", "statistics.js", "client.js", "cli.js", "policy.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"] }
+  },
+  "scripts": { "test": "node --test test/*.test.js" }
+}

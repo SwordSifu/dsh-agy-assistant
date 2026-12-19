@@ -1,0 +1,4 @@
+- insert:
+    - id: local-agy-assistant
+      name: '@local/dsh-agy-assistant'
+      config: {}

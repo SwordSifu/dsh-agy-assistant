@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity engineering assistant",
+    "description": "Review code or plan changes using the Windows CLI. Manual by default. In Configure, save Preview only for a workspace, then use agy_preview in chat. Delegation sends sanitized material to Google and uses plan quota. Automatic sharing requires separate authorization."
+  }
+}

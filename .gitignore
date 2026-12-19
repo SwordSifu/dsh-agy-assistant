@@ -1,0 +1,10 @@
+node_modules/
+.dsh/
+.dsh-meow/
+.env*
+*.log
+*.bak
+*.tgz
+*.tar
+*.zip
+coverage/
