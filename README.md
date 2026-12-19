@@ -1,4 +1,4 @@
-# Antigravity 工程助手 · 0.6.0-dev.4 候选版
+# Antigravity 工程助手 · 0.6.0
 
 为 Windows 版 DeepSeek Harness Desktop 增加一个独立的代码审查与方案助手，不改变主模型。支持额度查询、模型选型预览和可选的后台委派。非 Google 或 DeepSeek 官方插件。
 
@@ -8,8 +8,14 @@
 
 1. 适用于 Windows x64 的 DSH Desktop（实测 `0.3.0-rc.4`），不支持普通 `dsh web`。仅在本地完全访问的标准会话中使用。先确认官方 Antigravity CLI 已登录，`agy models` 和 `agy usage --json` 正常。
 2. 本版只接受 `%LOCALAPPDATA%\agy\bin\agy.exe` 的已验证 **1.5.32** 构建。摘要不同或自定义配置不受支持时会拒绝调用；不要绕过检查或为此降级 CLI。
-3. 下载 [v0.6.0-dev.4 源码](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.6.0-dev.4.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
-4. 先在标准会话中查询 `agy_models` 和 `agy_usage`。本版默认 Helium High；已验证其无材料握手和选型预览，尚未验证该模型的实际推理与权限拒绝。历史 Hydrogen 测试不是 Helium 的验证结果。
+3. 下载 [v0.6.0 源码](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.6.0.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
+4. 先在标准会话中查询 `agy_models` 和 `agy_usage`。本版默认 Helium High。2026-12-19 已在临时工作区实测该模型的单轮代码审查；独立权限测试中，读取父目录标记、写入测试文件和执行回显命令均被 CLI 明确拒绝。仅覆盖该构建与上述操作。
+
+## CLI 更新与诊断
+
+在插件目录用 PowerShell 运行 `./check-cli.ps1`，只读取文件摘要和 Windows 签名，不启动 CLI、不改变配置。可将诊断结果中的签名状态、发布者和 SHA-256 提交给维护者，请勿附带凭据或聊天记录。签名有效不代表权限规则已验证。
+
+运行时每次启动前按系统、架构及 SHA-256 匹配随包发布的 `builds.json`。当前清单仅含 Windows x64 1.5.32；同版本其他构建不会自动获准。若 CLI 自动更新后未被识别，请等待兼容版，不要自行添加摘要。维护者应在独立测试副本中核验官方来源、签名、版本与摘要，再对候选记录运行离线测试、握手、独立权限探针和真实审查，全部通过后才能随新版发布。没有远程下发白名单或放行未知构建的选项。
 
 ## 查看套餐剩余
 
@@ -59,8 +65,8 @@ CLI 等待回答的上限：手动及自动 L1–2 为 75 秒，L3 为 180 秒�
 
 ## 安装与撤回
 
-1. 先确认本机官方 `agy` 已登录，`agy usage --json` 可用。此版本绑定已验证的 Windows 可执行文件摘要，自动更新后会停止运行，需复核新版本。
-2. 尚未安装时，在「插件 → 添加插件」选择本地目录 `dsh-agy-assistant-dev`。已有 0.1.0 时先保留原目录与原链接位置，确认更换后再由插件管理器移除旧链接并添加新版。回退使用相反顺序。不要修改日常版目录或手写 profile。仅完全访问会话可调用。
+1. 按文首步骤安装并保留原目录与原链接位置。升级前记录当前设置，在插件管理器中移除旧链接后再添加新版。
+2. 回退时先关闭自动委派，再移除新版并重新添加原目录。回退至不支持氦的版本前，先把默认模型和允许档位改为旧版本支持的值。
 3. 在插件管理器关闭整个插件包。禁用生效后撤销工具与提示注册、停止任务并等待清理，不轮询、不改主模型。若管理器提示重启，需重启才生效。已提交请求不能撤回，不删除历史、偏好或官方登录，不退订。以后重启用前注意之前保存的授权可能仍有效。
 
 ## 权限与限制
@@ -81,4 +87,8 @@ CLI 等待回答的上限：手动及自动 L1–2 为 75 秒，L3 为 180 秒�
 
 如果本机已有未支持的 CLI 设置，`host` 会在预检阶段报错，连模型和额度查询也不会执行。此时可另跑 `& $env:DSH_NODE_EXECUTABLE test/desktop.mjs blocked`，只验证拒绝查询和预览、本地统计可读以及卸载重载；这不代表正常 CLI 路径通过。不要删除可信目录或其他个人设置来通过测试。
 
-`node --test test/*.test.js` 只跑离线用例。在桌面版 DSH PowerShell 环境中，`& $env:DSH_NODE_EXECUTABLE test/provider-host.mjs` 用真实工具注册表与 SubagentRuntime、模拟父会话与执行结果验证回传和卸载；`./test/desktop.ps1 host` 运行隔离 Cordis、真实 CLI 查询和无提示握手，模拟工作区与会话策略。`probe` 和 `smoke` 则各发送一次虚构任务，会消耗套餐，不在默认测试中运行。以上不替代实际 GUI 保存、完整重启、真实自动推理与成本验证。
+`node --test test/*.test.js` 只跑离线用例。在桌面版 DSH Git Bash 中，`ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/provider-host.mjs` 用真实工具注册表与 SubagentRuntime、模拟父会话与执行结果验证回传和卸载；在 PowerShell 中 `./test/desktop.ps1 host` 运行隔离 Cordis、真实 CLI 查询和无提示握手，模拟工作区与会话策略。`probe` 和 `smoke` 则各发送一次虚构任务，会消耗套餐，不在默认测试中运行。以上不替代实际 GUI 保存、完整重启、真实自动推理与成本验证。
+
+## 许可
+
+[MIT](LICENSE) · 本许可仅覆盖本仓库的插件代码，不包含 Google CLI 或服务使用权。

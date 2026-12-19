@@ -4,8 +4,14 @@ import { lstat, mkdtemp, readFile, realpath, rmdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-// Windows CLI 1.5.32, verified Google LLC signature. Re-test policy before adding a new build.
-const digest = 'bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a'
+import builds from './builds.json' with { type: 'json' }
+
+// Only reviewed package data; no settings, environment or remote overrides.
+export function verifiedBuild(sha256, platform, arch) {
+  if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) return undefined
+  const matches = builds.filter(b => b.platform === platform && b.arch === arch && b.sha256 === sha256)
+  return matches.length === 1 ? matches[0].version : undefined
+}
 const deny = ['read_file', 'write_file', 'command', 'mcp', 'read_url', 'execute_url', 'download_url']
 export const settings = JSON.stringify({
   useG1Credits: false, allowNonWorkspaceAccess: false, toolPermission: 'request-review', trustedWorkspaces: [],
@@ -13,13 +19,16 @@ export const settings = JSON.stringify({
 })
 const keep = new Set('systemroot windir homedrive homepath userprofile appdata localappdata username temp tmp path pathext comspec programdata programfiles processor_architecture'.split(' '))
 async function checkedBinary(signal) {
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw Error('仅支持已验证的 Windows agy 1.5.32。')
+  if (process.platform !== 'win32' || process.arch !== 'x64' || !process.env.LOCALAPPDATA) throw Error('仅支持已验证的 Windows x64 agy 构建。')
   const file = join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
   const hash = createHash('sha256')
   try {
     for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
   } catch { signal.throwIfAborted(); throw Error('无法读取官方 CLI，请检查本机 agy 安装。') }
-  if (hash.digest('hex') !== digest) throw Error('agy 版本或摘要变化，已停止。请先重新验证 CLI 签名与权限。')
+  if (!verifiedBuild(hash.digest('hex'), process.platform, process.arch)) {
+    const versions = builds.map(b => b.version).join('、')
+    throw Error(`agy 构建未验证，已停止。已支持版本：${versions}。请运行插件的 check-cli.ps1 检查签名与摘要，勿跳过验证。`)
+  }
   return file
 }
 
