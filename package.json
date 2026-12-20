@@ -1,7 +1,7 @@
 {
   "name": "@local/dsh-agy-assistant",
   "version": "0.6.0",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": { "dsh": "^0.3.0-rc.1" },
   "private": true,
   "repository": { "type": "git", "url": "git+https://github.com/SwordSifu/dsh-agy-assistant.git" },
