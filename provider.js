@@ -63,7 +63,8 @@ export function registerProvider(ctx, execute) {
 
   async function start(agent, payload, signal, onFinish = () => {}, taskSignal = lifetime.signal) {
     if (lifetime.signal.aborted || signal.aborted) throw new Error('Antigravity start cancelled.')
-    const label = (payload.args?.kind ?? payload.kind) === 'review' ? 'Antigravity review' : 'Antigravity delegation'
+    const label = payload.kind === 'research' ? 'Antigravity snapshot research' :
+      (payload.args?.kind ?? payload.kind) === 'review' ? 'Antigravity review' : 'Antigravity delegation'
     const prompt = [{ type: 'text', text: label }]
     const ticket = { id: randomUUID(), agent, payload: { ...payload }, execute, lifetime: AbortSignal.any([lifetime.signal,taskSignal]) }
     pending.set(prompt, ticket)

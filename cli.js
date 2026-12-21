@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdtemp, readFile, realpath, rmdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -13,6 +14,7 @@ export function verifiedBuild(sha256, platform, arch) {
   return matches.length === 1 ? matches[0].version : undefined
 }
 const deny = ['read_file', 'write_file', 'command', 'mcp', 'read_url', 'execute_url', 'download_url']
+const trace = channel('agy-assistant.protocol')
 export const settings = JSON.stringify({
   useG1Credits: false, allowNonWorkspaceAccess: false, toolPermission: 'request-review', trustedWorkspaces: [],
   permissions: { allow: [], ask: [], deny: deny.map(action => `${action}(*)`) },
@@ -89,13 +91,20 @@ export function streamArgs(model, difficulty) {
 }
 
 // Do not put material in argv. Wait for the official client's init before sending exactly one turn.
-export function turn(model, cwd, message, onStep) {
-  let initialized = false, answer
+export function turn(model, cwd, message, onStep, onFailure, {research=false,onTokens}={}) {
+  let initialized = false, received = false, answer
+  function fail(stage, text) { onFailure?.(stage); throw Error(text) }
   return {
     line(raw, send) {
       let event
-      try { event = JSON.parse(raw) } catch { throw Error('agy 事件格式不兼容。') }
-      if (answer) throw Error('agy 返回多余事件。')
+      try { event = JSON.parse(raw) } catch { fail('protocol','agy 事件格式不兼容。') }
+      if (trace.hasSubscribers && event?.event==='result') {
+        const r=event.result
+        trace.publish({result:true,success:r?.status==='SUCCESS',turns:Number.isInteger(r?.num_turns)?r.num_turns:null,
+          response:typeof r?.response,structured:typeof r?.structured_output,schema:!!r?.json_schema,
+          tokens:Number.isSafeInteger(r?.usage?.total_tokens)?r.usage.total_tokens:null})
+      }
+      if (received) fail('protocol','agy 返回多余事件。')
       if (!initialized) {
         const init = event.init
         if (event.event !== 'init' || init?.model !== model || init.permission_mode !== 'request-review' || resolve(init.cwd) !== cwd) {
@@ -106,16 +115,25 @@ export function turn(model, cwd, message, onStep) {
       } else if (event.event === 'step_update') {
         const step = event.step_update
         if (step.step_type === 'tool' || step.tool_info || step.subagent_info || step.tool_name) {
-          if (!onStep) throw Error('检测到额外工具尝试，已中止；请检查 CLI 记录。')
+          if (!onStep || research) fail('unexpectedTool','检测到额外工具尝试，已中止；请检查 CLI 记录。')
           onStep(step)
         }
       } else if (event.event === 'result') {
+        received = true
         answer = event.result
-      } else throw Error('收到不支持的 agy 事件。')
+        const tokens = answer?.usage?.total_tokens
+        if (Number.isSafeInteger(tokens) && tokens >= 0) onTokens?.(tokens)
+      } else fail('protocol','收到不支持的 agy 事件。')
     },
     result() {
-      if (answer?.status !== 'SUCCESS' || answer.num_turns !== 1 || typeof answer.response !== 'string' || !answer.response.trim()) {
-        throw Error('agy 未完成单轮任务，不自动重试。')
+      // agy 1.5.32 reported two turns for one stdin message with --json-schema.
+      // Only accept that envelope for research. No second send or tool access.
+      const obj = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+      const validTurns = answer?.num_turns === 1 || (research && answer?.num_turns === 2 &&
+        !!answer.json_schema && obj(answer.structured_output))
+      if (answer?.status !== 'SUCCESS' || !validTurns || typeof answer.response !== 'string' || !answer.response.trim()) {
+        fail(!answer?'missingResult':answer.status!=='SUCCESS'?'cliStatus':!validTurns?'turnCount':'emptyResponse',
+          'agy 未完成单轮任务，不自动重试。')
       }
       return answer
     },
@@ -149,15 +167,19 @@ export async function run(sp, cwd, args, signal, protocol) {
         }
       }
     }
-    if (protocol && text.trim()) throw Error('agy 事件被截断。')
+    if (protocol && text.trim()) { protocol.onFailure?.('protocol'); throw Error('agy 事件被截断。') }
     return text
   }
   job.stdin?.on('error', () => job.terminate())
   const output = read()
   try {
     const [{ exitCode }, text] = await Promise.all([done, output])
+    if (protocol && trace.hasSubscribers) trace.publish({exitCode:Number.isInteger(exitCode)?exitCode:null})
     signal.throwIfAborted()
-    if (exitCode !== 0) throw Error(`agy 退出码 ${exitCode}，请检查登录、模型和额度。未自动重试。`)
+    if (exitCode !== 0) {
+      protocol?.onFailure?.('cliExit')
+      throw Error(`agy 退出码 ${exitCode}，请检查登录、模型和额度。未自动重试。`)
+    }
     return protocol ? protocol.result() : text
   } finally {
     job.terminate()

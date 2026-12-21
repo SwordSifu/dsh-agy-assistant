@@ -1,17 +1,20 @@
 // Only bounded, session-local metadata. Never keep the job, task text, response or error.
 const limit = 50
 const stages = {
+  protocol:'CLI 事件格式异常', unexpectedTool:'意外工具调用', cliExit:'CLI 非零退出',
+  missingResult:'缺少最终事件', cliStatus:'CLI 未返回成功状态', turnCount:'轮数异常',
+  emptyResponse:'缺少回答文本', missingSchema:'缺少结构化结果',
   low:'额度已达停止阈值', unknown:'额度未知', saving:'节约期难度不足', cap:'固定模型超过额度限制',
   admission:'后台接纳', authorization:'授权复核', preflight:'CLI 环境检查',
   catalog:'模型目录', quota:'额度查询', routing:'额度或选型限制', handshake:'CLI 启动或握手',
-  submit:'尝试提交 CLI', response:'等待 CLI 结果', cleanup:'资源清理',
+  submit:'尝试提交 CLI', response:'等待 CLI 结果', evidence:'快照引文校验', cleanup:'资源清理',
 }
 
 export function createStatistics() {
   const sessions = new WeakMap()
   function begin(session, kind, automatic, difficulty) {
     const started = performance.now()
-    const item = {type:`${automatic?'自动':'手动'}${kind==='review'?'审查':'方案'}`, stage:'admission',
+    const item = {type:`${automatic?'自动':'手动'}${kind==='research'?'快照研究':kind==='review'?'审查':'方案'}`, stage:'admission',
       level:automatic?difficulty:undefined, submitted:false, model:null, tokens:null}
     let finished = false
     const submission=()=>item.submitted?'已交给本地 CLI，服务端消耗未知':item.stage==='submit'?'提交状态未知':'未提交材料'

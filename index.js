@@ -5,6 +5,7 @@ import { defaults, route, validateSettings } from './router.js'
 import { registerProvider } from './provider.js'
 import { createStatistics } from './statistics.js'
 import { QuotaStop } from './router.js'
+import { researchCommand, evidenceSchema, reportEvidence } from './research.js'
 
 export const name = 'agy-assistant'
 export const inject = ['tools','subprocess','sandboxPolicy','subagents','systemPrompt','sessionProjections','workingDirectory']
@@ -22,7 +23,7 @@ const material = {type:'string',description:'Authorized sanitized inline enginee
 const difficulty = {type:'integer',minimum:1,maximum:5,description:'1 light, 2 routine, 3 complex, 4 difficult, 5 long-horizon design.'}
 const manualFields = {material,model:{type:'string',description:'Exact model ID; omit for configured default.'},background:{type:'boolean',description:'Use DSH asynchronous delivery instead of waiting.'}}
 const fields = {review:manualFields,delegate:manualFields,assist:{material,difficulty,kind:{type:'string',enum:['review','delegate']}},preview:{difficulty}}
-const isTask = kind => ['assist','review','delegate'].includes(kind)
+const isTask = kind => ['assist','review','delegate','research'].includes(kind)
 
 // Keep no message content. Replay of the current turn also enforces the limit across plugin reloads.
 export const initialTurn = () => ({turn:null,user:false,first:null})
@@ -35,6 +36,8 @@ export function foldTurn(state, event) {
   return state
 }
 function validate(kind,args) {
+  // Not registered as a model tool. Only the human command creates this payload.
+  if (kind==='research') return args.input.message
   if (!Object.hasOwn(descriptions,kind) || !args || typeof args !== 'object' || Array.isArray(args) ||
     Object.keys(args).some(k=>!Object.hasOwn(fields[kind] ?? {},k)) ||
     (args.background !== undefined && typeof args.background !== 'boolean') ||
@@ -93,9 +96,14 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
     record?.select(decision)
     recheck()
     record?.stage('handshake')
-    const protocol = turn(model,cwd,message)
-    const result = await call(streamArgs(model,args.difficulty),{
-      difficulty: args.difficulty,
+    const onFailure = stage => record?.stage(stage)
+    const protocol = turn(model,cwd,message,undefined,onFailure,{
+      research:kind==='research', onTokens:n=>record?.tokens(n),
+    })
+    const argv = streamArgs(model,args.difficulty)
+    if (kind==='research') argv.push('--json-schema',JSON.stringify(evidenceSchema))
+    const result = await call(argv,{
+      difficulty: args.difficulty, onFailure,
       line: (raw,send) => protocol.line(raw,data=>{
         signal.throwIfAborted(); recheck()
         record?.stage('submit'); send(data); record?.submitted()
@@ -104,8 +112,10 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
     })
     signal.throwIfAborted()
     const tokens = result.usage?.total_tokens
-    record?.tokens(tokens); record?.stage('cleanup')
-    const text = result.response.trim()
+    record?.tokens(tokens)
+    if (kind==='research') record?.stage(result.structured_output == null ? 'missingSchema' : 'evidence')
+    const text = kind==='research' ? reportEvidence(result.structured_output,args.input) : result.response.trim()
+    record?.stage('cleanup')
     return `Antigravity · ${label} · ${Number.isSafeInteger(tokens)?tokens:'?'} tokens · 外部建议，需核验\n` + (text.length > 12000 ? text.slice(0,12000)+'\n[已截断]' : text)
   })
 }
@@ -127,6 +137,7 @@ export function apply(ctx,config={},deps={}) {
       combined.throwIfAborted()
       record.stage('authorization')
       permission(ctx,agent,kind,settings)
+      if (kind==='research' && ctx.workingDirectory.get(agent.session)!==args.root) throw Error('研究目录已变更。')
       if (JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，未发送材料。')
     }
     try {
@@ -196,6 +207,16 @@ export function apply(ctx,config={},deps={}) {
       return await execute(agent,job,signal)
     } finally { if (!handedOff) release() }
   }
+  ctx.inject?.(['commands'], child => {
+    const command = researchCommand(agent => {
+      stop.signal.throwIfAborted()
+      const settings = readSettings(config)
+      permission(ctx,agent,'research',settings)
+      return {settings,root:ctx.workingDirectory.get(agent.session)}
+    }, (input,{root},agent,signal)=>dispatch('research',{input,root,background:true},{agent,signal}))
+    child.commands.register({...command,handler:invocation=>track(command.handler({...invocation,
+      signal:AbortSignal.any([invocation.signal,stop.signal])}))})
+  })
   // The settings page uses the same local-session guard, preflight and cleanup as agy_usage.
   ctx.inject?.(['commands'], child => child.commands.register({
     name:'agy-usage', description:'查看 Antigravity 剩余额度，不发起推理', recordInput:false,

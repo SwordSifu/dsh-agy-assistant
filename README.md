@@ -1,4 +1,21 @@
-# Antigravity 工程助手 · 0.6.0
+# Antigravity 工程助手 · 0.7.0-dev.2（预发布）
+
+下载 [开发版源码](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.7.0-dev.2.zip) 后按下方安装说明操作，跳过稳定版下载。切勿同时加载两个版本。开发计划见 [路线图](ROADMAP.md)。
+
+在 Desktop 的 Git Bash 里，从本开发目录运行 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/research-runtime.mjs`。它加载完整插件和真实 DSH 命令、工具与子代理服务，使用合成父会话及内存模拟进程，不启动 agy 或调用 Google。仍要求本机 CLI 摘要和个人设置通过正式预检。覆盖正常引文、伪造引文拒绝、前后台取消、单槽、卸载与重载；不代表真实模型或在线 GUI 已验收。
+
+## 实验入口：只读快照研究
+
+仅在可信本地目录、主会话、完全访问、插件「仅手动」模式使用。先自行核查正文与文件名。下列是由用户在 DSH 输入的命令，不是模型工具。
+
+```text
+/agy-research {"question":"两个模块如何协作？","files":["router.js","provider.js"]}
+/agy-research send <预览返回的确认码>
+```
+
+第一步只在本地读取并展示文件名、字节数和摘要，不启动 CLI。五分钟内同一会话输入第二条才会启动后台任务，将问题、相对路径、文件全文交给 Google 并消耗套餐。确认码一次有效，文件或设置变化请重新预览。`/agy-research cancel` 只作废预览，已启动任务用 `agy_cancel`。不自动重试。命令结果和后台报告可能保存在会话中。
+
+选择 1–8 个 UTF-8 源文件或 Markdown（用 `/` 分隔，无通配符、隐藏路径或链接），含提示的序列化输入最多 24000 字节。插件读取文件，CLI 仍只在空目录接收内联快照，不能自主浏览原项目。拒绝明显密钥、无有效引文的回答；不保证识别全部敏感信息、恶意文件系统竞态或结论错误。请勿在不可信或正被并发修改的目录中使用。下方 0.6.0 下载不含本实验功能。
 
 为 Windows 版 DeepSeek Harness Desktop 增加一个独立的代码审查与方案助手，不改变主模型。支持额度查询、模型选型预览和可选的后台委派。非 Google 或 DeepSeek 官方插件。
 
