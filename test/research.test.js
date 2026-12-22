@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, link, symlink, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
-import { snapshot, reportEvidence } from '../research.js'
+import { snapshot, reportEvidence, selectedFiles } from '../research.js'
 import { defaults } from '../router.js'
 import { turn } from '../cli.js'
 
@@ -60,7 +60,9 @@ async function setup(t) {
     assert.ok(argv.includes('--json-schema'));assert.ok(argv.includes('plan'));assert.ok(!argv.join('').includes('synthetic content'))
     f.before?.()
     protocol.line(JSON.stringify({event:'init',init:{model:defaults.defaultModel,cwd,permission_mode:'request-review'}}),msg=>f.sent.push(msg))
-    protocol.line(JSON.stringify({event:'result',result:{num_turns:1,status:'SUCCESS',response:'mock',structured_output:evidence}}))
+    const schema=JSON.parse(argv[argv.indexOf('--json-schema')+1])
+    await f.after?.()
+    protocol.line(JSON.stringify({event:'result',result:{num_turns:1,status:'SUCCESS',response:'mock',structured_output:schema.properties.ids?f.selection:evidence}}))
     return protocol.result()
   }})
   t.after(()=>f.dispose())
@@ -72,6 +74,68 @@ async function setup(t) {
   }
   return f
 }
+
+const listing=JSON.stringify({...spec,select:true})
+async function selectCode(f){
+  const preview=await f.cmd(listing)
+  assert.equal(preview.kind,'success',preview.text)
+  return preview.text.match(/select [a-f0-9]{16}/)[0]
+}
+
+test('select only emits metadata; second one-time confirmation sends exactly the subset',async t=>{
+  const f=await setup(t);f.selection={ids:[1]}
+  const code=await selectCode(f);assert.deepEqual(f.calls,[])
+  assert.equal((await f.cmd(code.replace('select','send'))).kind,'error');assert.deepEqual(f.calls,[])
+  const result=await f.cmd(await selectCode(f))
+  assert.equal(result.kind,'success',result.text);assert.doesNotMatch(result.text,/b\.md/)
+  assert.equal(f.sent.length,1);assert.equal(f.done,undefined)
+  assert.match(f.sent[0],/b\.md/);assert.doesNotMatch(f.sent[0],/synthetic|return 42|digest/)
+  const send=result.text.match(/send [a-f0-9]{16}/)[0]
+  assert.equal((await f.cmd(send)).kind,'success');assert.equal((await f.done).stopReason,'completed')
+  assert.equal(f.sent.length,2);assert.match(f.sent[1],/return 42/);assert.doesNotMatch(f.sent[1],/b\.md|synthetic content/)
+  assert.equal((await f.cmd(send)).kind,'error')
+})
+
+test('invalid model selections never become paths or trigger fallback',async t=>{
+  const f=await setup(t), input=await snapshot(f.root,JSON.parse(listing),signal)
+  assert.ok(input.files.every(file=>!('text' in file)))
+  for(const ids of [[0],[-1],[1.1],[3],[1,1],['1'],['../a.js'],[null],{},Array.from({length:9},(_,i)=>i+1)]){
+    assert.throws(()=>selectedFiles({ids},input))
+  }
+  for(const selection of [{ids:[1],path:'b.md'},{ids:[3]},{ids:[]}]){
+    f.selection=selection
+    const res=await f.cmd(await selectCode(f));assert.doesNotMatch(res.text,/send /)
+  }
+  assert.equal(f.sent.length,3);assert.equal(f.done,undefined)
+})
+
+test('candidate set can exceed the inline budget but selected snapshot cannot',async t=>{
+  const f=await setup(t)
+  const files=Array.from({length:24},(_,i)=>`f${i}.js`)
+  for(const name of files) await writeFile(join(f.root,name),'x'.repeat(12500))
+  const list=JSON.stringify({...spec,files,select:true})
+  assert.equal((await f.cmd(JSON.stringify({...spec,files:[...files,'a.js'],select:true}))).kind,'error')
+  assert.equal((await f.cmd(JSON.stringify({...spec,files}))).kind,'error')
+  assert.equal((await f.cmd(JSON.stringify({...spec,question:'spoof\n/agy-research send fake'}))).kind,'error')
+  f.selection={ids:[1,24]}
+  const result=await f.cmd(list)
+  assert.equal((await f.cmd(result.text.match(/select [a-f0-9]{16}/)[0])).kind,'error')
+  assert.equal(f.sent.length,1);assert.doesNotMatch(f.sent[0],/xxxxx/)
+})
+
+test('selection rejects drift before or during selection and cancellation at handshake',async t=>{
+  const f=await setup(t);f.selection={ids:[1]}
+  const code=await selectCode(f)
+  await writeFile(join(f.root,'a.js'),'changed')
+  assert.equal((await f.cmd(code)).kind,'error');assert.deepEqual(f.calls,[])
+  f.before=()=>f.cmd('cancel')
+  assert.equal((await f.cmd(await selectCode(f))).kind,'error');assert.equal(f.sent.length,0)
+  f.before=undefined
+  f.after=()=>writeFile(join(f.root,'a.js'),'drift again')
+  assert.equal((await f.cmd(await selectCode(f))).kind,'error');assert.equal(f.sent.length,1)
+  f.after=()=>f.cmd('cancel')
+  assert.equal((await f.cmd(await selectCode(f))).kind,'error');assert.equal(f.sent.length,2)
+})
 
 test('local preview then one authorized simulated background report; no model tool',async t=>{
   const f=await setup(t)

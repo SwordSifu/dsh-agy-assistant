@@ -1,4 +1,4 @@
-// Offline by default. Explicit --live-synthetic-once consumes Google plan quota.
+// Offline by default. Either explicit live flag consumes Google plan quota once.
 // Requires the pinned Windows CLI on disk for the production preflight only.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -13,7 +13,9 @@ import { defaults } from '../router.js'
 const req = createRequire(join(process.env.DSH_INSTALL_DIR,'package.json'))
 const { Context } = req('@deepseek-ai/cordis')
 const ctx = new Context()
-const live = process.argv.length===3 && process.argv[2]==='--live-synthetic-once'
+const liveSelect=process.argv[2]==='--live-select-once'
+const live=liveSelect || process.argv[2]==='--live-synthetic-once'
+assert.ok(process.argv.length===2 || (process.argv.length===3 && live),'Unknown test mode')
 const events = [], notices = [], jobs = []
 let mode, ready, delivery, submissions = 0
 const timeout = promise => {
@@ -48,7 +50,7 @@ function spawn({argv,cwd,signal}) {
     stdin.on('data',chunk=>{
       submissions++; job.input=JSON.parse(chunk).message.content; ready.resolve()
       if(mode==='hold') return
-      const report={summary:'synthetic finding',evidence:[{name:'a.js',line:mode==='invalid'?99:1,quote:'export const x = 27'}]}
+      const report=mode==='select'?{ids:[1]}:{summary:'synthetic finding',evidence:[{name:'a.js',line:mode==='invalid'?99:1,quote:'export const x = 27'}]}
       finish(JSON.stringify({event:'result',result:{status:'SUCCESS',num_turns:2,json_schema:JSON.parse(argv[argv.indexOf('--json-schema')+1]),response:JSON.stringify(report),
         structured_output:report,usage:{total_tokens:123}}})+'\n')
     })
@@ -83,6 +85,16 @@ async function exercise(root) {
     assert.equal(defaults.defaultModel,'gemini-helium-high')
     const quota=async()=>console.log((await tool('agy_usage')).split('\n')[0])
     await quota()
+    if(liveSelect){
+      const result=await cmd(JSON.stringify({question:'Select the JavaScript implementation only, not Markdown documentation.',files:['a.js','b.md'],select:true}))
+      assert.equal(result.kind,'success',result.text)
+      const chosen=await cmd(result.text.match(/select [a-f0-9]{16}/)[0])
+      console.log(await tool('agy_stats'));await quota()
+      assert.equal(chosen.kind,'success',chosen.text)
+      assert.match(chosen.text,/a\.js · /);assert.doesNotMatch(chosen.text,/b\.md · /)
+      assert.match(chosen.text,/send [a-f0-9]{16}/);assert.equal(notices.length,0)
+      await cmd('cancel');await fiber.dispose();return
+    }
     const preview=await cmd(JSON.stringify({question:'What does eligible(27) return, is it correct per the spec, and how to fix it? Cite the exact complete line from each file. Answer briefly in English.',files:['a.js','b.md']}))
     assert.equal(preview.kind,'success',preview.text)
     assert.match(preview.text,/gemini-helium-high/)
@@ -110,9 +122,9 @@ async function exercise(root) {
     assert.equal(result.kind,'success',result.text); assert.equal(jobs.length,count)
     return result.text.match(/send [a-f0-9]{16}/)[0]
   }
-  const start=async scenario=>{
+  const start=async (scenario,approved)=>{
     mode=scenario; ready=Promise.withResolvers(); delivery=Promise.withResolvers()
-    const code=await preview(), count=submissions
+    const code=approved??await preview(), count=submissions
     const receipt=await cmd(code)
     assert.equal(receipt.kind,'success',receipt.text)
     assert.equal((await cmd(code)).kind,'error')
@@ -121,7 +133,8 @@ async function exercise(root) {
     const job=jobs.at(-1)
     assert.ok(job.argv.includes('--json-schema'));assert.ok(job.argv.includes('plan'))
     assert.ok(!job.argv.join('').includes('synthetic-file-body'))
-    assert.ok(job.input.includes('synthetic-file-body') && job.input.includes('export const x = 27'))
+    assert.equal(job.input.includes('synthetic-file-body'),!approved)
+    assert.ok(job.input.includes('export const x = 27'))
     assert.notEqual(job.cwd,root)
   }
   const delivered=async expected=>{
@@ -130,7 +143,14 @@ async function exercise(root) {
     assert.equal(ctx.subagents.capacityOf(parent).running,0)
     return JSON.stringify(message)
   }
-  await start('valid')
+  mode='select';ready=Promise.withResolvers()
+  const list=await cmd(JSON.stringify({question:'trace x',files:['a.js','b.md'],select:true}))
+  const chosen=await cmd(list.text.match(/select [a-f0-9]{16}/)[0])
+  assert.equal(chosen.kind,'success',chosen.text)
+  assert.equal(submissions,1);assert.equal(notices.length,0)
+  assert.doesNotMatch(jobs.at(-1).input,/synthetic-file-body|export const/)
+  assert.match(await tool('agy_stats'),/清单选读/)
+  await start('valid',chosen.text.match(/send [a-f0-9]{16}/)[0])
   assert.match(await delivered('completed'),/a.js:1/)
   await start('invalid')
   const rejected=await delivered('error')
@@ -153,7 +173,7 @@ async function exercise(root) {
   assert.equal(ctx.subagents.getProvider('agy-assistant'),undefined)
   const next=mount(); await next
   assert.equal((await cmd(stale)).kind,'error'); await next.dispose()
-  assert.equal(notices.length,4); assert.equal(submissions,5); assert.equal(jobs.length,15)
+  assert.equal(notices.length,4); assert.equal(submissions,6); assert.equal(jobs.length,18)
   assert.ok(!JSON.stringify([events,notices]).includes('synthetic-file-body'))
   for(const job of jobs){assert.ok(job.exited);await assert.rejects(access(job.cwd),{code:'ENOENT'})}
 }
@@ -166,4 +186,4 @@ try {
     try {await exercise(root)} finally {await unlink(a);await unlink(b)}
   })
 } finally {await ctx.fiber.dispose()}
-console.log(live?'Live synthetic delivery, two references and teardown OK':'Desktop runtime OK: 4 external deliveries, foreground cancel, reload, 15 mock jobs cleaned; no CLI launched')
+console.log(liveSelect?'Live metadata selection only OK':live?'Live synthetic delivery, two references and teardown OK':'Desktop runtime OK: selection, subset delivery, cancellation, reload, 18 mock jobs cleaned; no CLI launched')

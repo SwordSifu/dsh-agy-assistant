@@ -5,7 +5,7 @@ import { defaults, route, validateSettings } from './router.js'
 import { registerProvider } from './provider.js'
 import { createStatistics } from './statistics.js'
 import { QuotaStop } from './router.js'
-import { researchCommand, evidenceSchema, reportEvidence } from './research.js'
+import { researchCommand, evidenceSchema, reportEvidence, selectionSchema, selectedFiles } from './research.js'
 
 export const name = 'agy-assistant'
 export const inject = ['tools','subprocess','sandboxPolicy','subagents','systemPrompt','sessionProjections','workingDirectory']
@@ -101,7 +101,8 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
       research:kind==='research', onTokens:n=>record?.tokens(n),
     })
     const argv = streamArgs(model,args.difficulty)
-    if (kind==='research') argv.push('--json-schema',JSON.stringify(evidenceSchema))
+    const selecting=kind==='research' && args.input.selection
+    if (kind==='research') argv.push('--json-schema',JSON.stringify(selecting?selectionSchema:evidenceSchema))
     const result = await call(argv,{
       difficulty: args.difficulty, onFailure,
       line: (raw,send) => protocol.line(raw,data=>{
@@ -113,7 +114,12 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
     signal.throwIfAborted()
     const tokens = result.usage?.total_tokens
     record?.tokens(tokens)
-    if (kind==='research') record?.stage(result.structured_output == null ? 'missingSchema' : 'evidence')
+    if (kind==='research') record?.stage(result.structured_output == null ? 'missingSchema' : selecting?'selection':'evidence')
+    if (selecting) {
+      const files=selectedFiles(result.structured_output,args.input)
+      record?.stage('cleanup')
+      return files
+    }
     const text = kind==='research' ? reportEvidence(result.structured_output,args.input) : result.response.trim()
     record?.stage('cleanup')
     return `Antigravity · ${label} · ${Number.isSafeInteger(tokens)?tokens:'?'} tokens · 外部建议，需核验\n` + (text.length > 12000 ? text.slice(0,12000)+'\n[已截断]' : text)
@@ -136,6 +142,7 @@ export function apply(ctx,config={},deps={}) {
     function recheck() {
       combined.throwIfAborted()
       record.stage('authorization')
+      if (kind==='research') args.checkSelection?.()
       permission(ctx,agent,kind,settings)
       if (kind==='research' && ctx.workingDirectory.get(agent.session)!==args.root) throw Error('研究目录已变更。')
       if (JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，未发送材料。')
@@ -189,7 +196,7 @@ export function apply(ctx,config={},deps={}) {
       if (!state?.user || !callId || state.first!==callId || state.turn===null || used.get(session)===state.turn) throw Error('每个有用户新消息的轮次仅允许首次自动委派。')
       used.set(session,state.turn)
     }
-    const record=stats.begin(session,args.kind??kind,kind==='assist',args.difficulty)
+    const record=stats.begin(session,kind==='research' && args.input.selection?'selection':args.kind??kind,kind==='assist',args.difficulty)
     const slot = busy = {session,cancel:new AbortController(),record}
     const release = terminal => {
       record.finish(terminal?.stopReason==='aborted'||slot.cancel.signal.aborted||stop.signal.aborted||signal.aborted?'取消':'失败')
@@ -213,7 +220,7 @@ export function apply(ctx,config={},deps={}) {
       const settings = readSettings(config)
       permission(ctx,agent,'research',settings)
       return {settings,root:ctx.workingDirectory.get(agent.session)}
-    }, (input,{root},agent,signal)=>dispatch('research',{input,root,background:true},{agent,signal}))
+    }, (input,{root},agent,signal,checkSelection)=>dispatch('research',{input,root,background:!input.selection,checkSelection},{agent,signal}))
     child.commands.register({...command,handler:invocation=>track(command.handler({...invocation,
       signal:AbortSignal.any([invocation.signal,stop.signal])}))})
   })

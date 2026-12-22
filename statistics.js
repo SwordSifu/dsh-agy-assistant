@@ -1,6 +1,7 @@
 // Only bounded, session-local metadata. Never keep the job, task text, response or error.
 const limit = 50
 const stages = {
+  selection:'候选编号校验',
   protocol:'CLI 事件格式异常', unexpectedTool:'意外工具调用', cliExit:'CLI 非零退出',
   missingResult:'缺少最终事件', cliStatus:'CLI 未返回成功状态', turnCount:'轮数异常',
   emptyResponse:'缺少回答文本', missingSchema:'缺少结构化结果',
@@ -14,7 +15,7 @@ export function createStatistics() {
   const sessions = new WeakMap()
   function begin(session, kind, automatic, difficulty) {
     const started = performance.now()
-    const item = {type:`${automatic?'自动':'手动'}${kind==='research'?'快照研究':kind==='review'?'审查':'方案'}`, stage:'admission',
+    const item = {type:`${automatic?'自动':'手动'}${kind==='selection'?'清单选读':kind==='research'?'快照研究':kind==='review'?'审查':'方案'}`, stage:'admission',
       level:automatic?difficulty:undefined, submitted:false, model:null, tokens:null}
     let finished = false
     const submission=()=>item.submitted?'已交给本地 CLI，服务端消耗未知':item.stage==='submit'?'提交状态未知':'未提交材料'
