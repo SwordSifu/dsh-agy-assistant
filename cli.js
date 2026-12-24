@@ -77,12 +77,13 @@ export async function scratch(fn) {
 }
 
 // Keep the process deadline outside print mode (startup, handshake and shutdown).
-const queryMs = 18_000
+export const queryMs = 60_000
+export const queryToolMs = count => count * queryMs + 14_000
 const printSeconds = [75, 75, 75, 180, 300, 300] // manual, then L1–L5
 export function deadlines(difficulty = 0) {
   const seconds = printSeconds[difficulty]
   const processMs = seconds * 1000 + 15_000
-  return { print: `${seconds}s`, processMs, toolMs: 2 * queryMs + processMs + 14_000 }
+  return { print: `${seconds}s`, processMs, toolMs: queryToolMs(2) + processMs }
 }
 
 export function streamArgs(model, difficulty) {
@@ -140,7 +141,37 @@ export function turn(model, cwd, message, onStep, onFailure, {research=false,onT
   }
 }
 
+// Only fixed codes and messages cross the process boundary, never raw CLI output.
+export const queryMessages = Object.freeze({
+  queryTimeout:'查询超时，请检查网络或代理后再试。',
+  queryLogin:'登录状态无效，请在官方 agy CLI 重新登录。',
+  queryDenied:'查询被拒绝，请检查会话权限、沙箱和账号访问权限。',
+  queryNetwork:'连接失败，请检查网络、代理和证书。',
+  queryFailed:'查询失败，请检查官方 CLI 版本和本地配置。',
+})
+export class QueryError extends Error {
+  constructor(code) { super(`[${code}] ${queryMessages[code]}`); this.code=code }
+}
+export function queryFailure(detail) {
+  const text=String(detail??'').slice(0,4096)
+  if (/timeout|timed out|deadline exceeded|ETIMEDOUT/i.test(text)) return new QueryError('queryTimeout')
+  if (/unauthenticated|invalid_grant|not (?:logged|signed) in|(?:login|sign[- ]in|authentication) required|token (?:has )?expired|\b401\b/i.test(text)) return new QueryError('queryLogin')
+  if (/permission[ _]denied|access is denied|access denied|forbidden|\b(403|EACCES|EPERM|SANDBOX_PREPARATION_FAILED)\b/i.test(text)) return new QueryError('queryDenied')
+  if (/dial tcp|connection (?:reset|refused)|no such host|proxyconnect|TLS handshake|certificate|ENOTFOUND|ECONNRESET|ECONNREFUSED|network is unreachable/i.test(text)) return new QueryError('queryNetwork')
+  return new QueryError('queryFailed')
+}
+
 export async function run(sp, cwd, args, signal, protocol, prepare) {
+  try { return await launch(sp,cwd,args,signal,protocol,prepare) }
+  catch (error) {
+    signal.throwIfAborted()
+    if (!protocol && error?.name==='TimeoutError') throw new QueryError('queryTimeout')
+    if (!protocol && ['EPERM','EACCES','SANDBOX_PREPARATION_FAILED'].includes(error?.code)) throw new QueryError('queryDenied')
+    throw error
+  }
+}
+
+async function launch(sp, cwd, args, signal, protocol, prepare) {
   signal = AbortSignal.any([signal, AbortSignal.timeout(protocol ? deadlines(protocol.difficulty).processMs : queryMs)])
   signal.throwIfAborted()
   const file = await checkedBinary(signal)
@@ -181,6 +212,7 @@ export async function run(sp, cwd, args, signal, protocol, prepare) {
     if (protocol && trace.hasSubscribers) trace.publish({exitCode:Number.isInteger(exitCode)?exitCode:null})
     signal.throwIfAborted()
     if (exitCode !== 0) {
+      if (!protocol) throw queryFailure(`${job.collected?.stderr?.readFrom(0).text??''}\n${text.slice(0,2048)}`)
       protocol?.onFailure?.('cliExit')
       throw Error(`agy 退出码 ${exitCode}，请检查登录、模型和额度。未自动重试。`)
     }

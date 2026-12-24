@@ -39,6 +39,22 @@ test('quota panel reads only four bounded values through the human command', asy
   }
 })
 
+test('quota errors expose only fixed diagnostic keys',async()=>{
+  for(const key of ['queryLogin','queryNetwork','queryDenied','queryTimeout','queryFailed','unknown']) {
+    const remote={commands:{execute:()=>({ok:true,value:{result:{kind:'error',text:`[${key}] private`}}})}}
+    await assert.rejects(plugin.editor.queryQuota(remote,'local'),{message:key==='unknown'?'quotaError':key})
+  }
+})
+
+test('legacy automatic authorization does not silently expand to workspace-write',async()=>{
+  const old={...state,value:auto}, expanded={...auto,workspaceAuto:true}
+  assert.equal(plan(old,null).value.workspaceAuto,false)
+  assert.equal(plan(old,draft(expanded)).ready,false)
+  assert.equal(plan(old,draft(expanded,workspace)).ready,true)
+  assert.equal(plan({...state,value:expanded},draft(auto)).ready,true)
+  assert.throws(()=>validateSettings({...auto,workspaceAuto:'true'}),/授权/)
+})
+
 test('registers the patch row with bilingual dictionaries and scoped cleanup', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(moduleEntry.id, manifest.name)

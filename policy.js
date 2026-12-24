@@ -1,17 +1,22 @@
 import { defaults } from './router.js'
+import { queryFailure } from './cli.js'
 export const defaultModel = defaults.defaultModel
 const gemini = new Set(defaults.allowed.split(','))
 const supported = /^claude-(?:opus|sonnet)-5-5-(?:low|medium|high)$/
 export function catalog(text) {
   const models = new Set(text.trim().split(/\r?\n/).map(s => s.split(/\s/)[0]).filter(id => gemini.has(id) || supported.test(id)))
-  if (!models.size) throw Error('未发现支持的模型。请检查 agy models。')
+  if (!models.size) {
+    const failure=queryFailure(text)
+    if (failure.code!=='queryFailed') throw failure
+    throw Error('未发现支持的模型。请检查 agy models。')
+  }
   return [...models]
 }
 export function usage(text) {
   let reply
-  try { reply = JSON.parse(text) } catch { throw Error('agy usage 返回格式错误。') }
+  try { reply = JSON.parse(text) } catch { throw queryFailure(text) }
   const groups = reply?.command?.data?.groups
-  if (reply?.status !== 'SUCCESS' || !Array.isArray(groups)) throw Error('无法获取官方额度，请确认 agy 已登录。')
+  if (reply?.status !== 'SUCCESS' || !Array.isArray(groups)) throw queryFailure(text)
   const quotas = {}
   for (const [name, prefix] of [['Gemini', 'gemini'], ['Claude/GPT', '3p']]) {
     const values = {}

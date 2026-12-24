@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { access } from 'node:fs/promises'
 import { apply, initialTurn, foldTurn } from '../index.js'
-import { run } from '../cli.js'
+import { run, queryFailure } from '../cli.js'
 import { defaults } from '../router.js'
 
 const workspace = 'D:\\example'
@@ -73,6 +73,28 @@ test('restricted preview keeps workspace, parent and mode checks without enablin
   assert.deepEqual(f.calls,[]);assert.deepEqual(f.runs,[])
 })
 
+test('workspace automatic opt-in requires matching root, local parent and a fresh user turn',async t=>{
+  const f=fixture(t)
+  f.agent.session.id='fixture';f.sandbox={};f.settings.workspaceAuto=true
+  f.policy={mode:'workspace-write',sessionId:'fixture',workspaceRoot:workspace}
+  for(const mode of ['balanced','economy','performance']) {
+    f.settings.mode=mode
+    assert.match(f.prompt(),/agy_assist/)
+  }
+  f.policy.workspaceRoot=workspace+'\\child'
+  assert.equal(f.prompt(),'');await assert.rejects(f.invoke('assist',sample),/根目录/)
+  f.policy.workspaceRoot=workspace;f.policy.mode='read-only'
+  assert.equal(f.prompt(),'');await assert.rejects(f.invoke('assist',sample),/会话策略/)
+  f.policy.mode='workspace-write';f.remote='remote'
+  await assert.rejects(f.invoke('assist',sample),/远程/);f.remote=undefined
+  f.agent.options.subagentDepth=1
+  await assert.rejects(f.invoke('assist',sample),/主会话/);f.agent.options.subagentDepth=0
+  await assert.rejects(f.invoke('assist',{...sample,model:'other'}),/参数/)
+  await assert.rejects(f.invoke('assist',{...sample,material:'password=synthetic'}),/脱敏/)
+  f.start(2,'subagent');await assert.rejects(f.invoke('assist',sample),/首次/)
+  assert.deepEqual(f.runs,[])
+})
+
 test('workspace-write manual does not imply read-only inference, remote access or subagent authority',async t=>{
   const f=fixture(t,'manual')
   f.agent.session.id='fixture'
@@ -93,10 +115,14 @@ test('workspace-write manual does not imply read-only inference, remote access o
 
 test('CLI print and process deadlines cover the same difficulty; manual stays bounded',async t=>{
   const f=fixture(t)
-  assert.equal(f.tools.agy_assist.timeoutMs,365000)
-  assert.equal(f.tools.agy_delegate.timeoutMs,140000)
+  assert.equal(f.tools.agy_assist.timeoutMs,449000)
+  assert.equal(f.tools.agy_delegate.timeoutMs,224000)
+  assert.equal(f.tools.agy_preview.timeoutMs,134000)
+  assert.equal(f.tools.agy_usage.timeoutMs,74000)
   // Inspect the production timer, aborting before binary access or network I/O.
   const timer=t.mock.method(AbortSignal,'timeout',()=>AbortSignal.abort())
+  await assert.rejects(run(null,'',['models'],new AbortController().signal),{name:'AbortError'})
+  assert.equal(timer.mock.calls[0].arguments[0],60000)
   for(const [difficulty,seconds] of [75,75,75,180,300,300].entries()){
     if(!difficulty){
       f.settings.mode='manual'
@@ -111,6 +137,16 @@ test('CLI print and process deadlines cover the same difficulty; manual stays bo
     assert.equal(timer.mock.calls.at(-1).arguments[0],seconds*1000+15000)
   }
   assert.equal(f.sent.length,6)
+})
+
+test('query diagnostics discard raw output and preserve cancellation',async t=>{
+  for(const [input,code] of [['context deadline exceeded','queryTimeout'],['invalid_grant','queryLogin'],['HTTP 403','queryDenied'],['dial tcp','queryNetwork'],['unknown','queryFailed']]) {
+    const e=queryFailure(input+' private')
+    assert.equal(e.code,code);assert.doesNotMatch(e.message,/private/)
+  }
+  t.mock.method(AbortSignal,'timeout',()=>AbortSignal.abort(new DOMException('private','TimeoutError')))
+  await assert.rejects(run(null,'',['models'],new AbortController().signal),{code:'queryTimeout'})
+  await assert.rejects(run(null,'',['models'],AbortSignal.abort()),{name:'AbortError'})
 })
 
 test('simulated 100s response completes at L4; over-budget response fails without retry',async t=>{

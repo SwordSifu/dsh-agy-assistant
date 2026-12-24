@@ -1,12 +1,14 @@
-# Antigravity 工程助手 · 0.7.1
+# Antigravity 工程助手 · 0.7.2
 
-为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案与只读研究助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.7.1/ROADMAP.md)。
+为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案与只读研究助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.7.2/ROADMAP.md)。
+
+**工作区自动委派默认关闭，升级不会扩大旧授权。** 在「插件 → Antigravity 工程助手 → 配置」选择自动模式（节约、均衡或性能优先），填入本地工作区绝对路径，勾选「也允许在『工作区内修改』模式自动委派」，确认向 Google 外发并保存。当前会话目录和沙箱根目录都必须与授权路径匹配。修改路径或切换到非自动模式时，配置页会取消此勾选。
 
 本地「工作区内修改」和「只读」会话可用 `agy_status`、`agy_stats`、`agy_cancel` 管理本会话任务。切换权限不代表已启动的进程被重新隔离，也不能撤回已发送的材料。
 
-在 Windows Desktop 内置 ACL 沙箱可用时，两种受限模式还可用 `agy_models`、`agy_usage` 和 `/agy-usage`。它们在空临时目录按只读策略运行固定查询，可能联网使用官方登录状态，不发送项目材料、不推理。Windows ACL 仅部分限制写入，不隔离读取或保证硬链接安全。沙箱不可用时停止，不回退到无约束进程。自动委派和快照研究仍需完全访问。
+在 Windows Desktop 内置 ACL 沙箱可用时，两种受限模式还可用 `agy_models`、`agy_usage` 和 `/agy-usage`。它们在空临时目录按只读策略运行固定查询，可能联网使用官方登录状态，不发送项目材料、不推理。Windows ACL 仅部分限制写入，不隔离读取或保证硬链接安全。沙箱不可用时停止，不回退到无约束进程。快照研究仍需完全访问。
 
-受限选型预览：选择「只预览」或自动模式并配置准确的工作区目录，在该目录的本地主会话调用 `agy_preview`，只传 `difficulty`（1–5）。按顺序各查一次目录和额度；预览不是推理授权。受限会话不会自动委派。
+受限选型预览：选择「只预览」或自动模式并配置准确的工作区目录，在该目录的本地主会话调用 `agy_preview`，只传 `difficulty`（1–5）。按顺序各查一次目录和额度；预览不是推理授权。
 
 「工作区内修改」还支持手动推理：将插件设为「仅手动」，在本地主会话明确要求 `agy_review` 或 `agy_delegate` 处理已授权、脱敏的内联材料。查询和推理进程均使用 DSH 只读策略。材料会发送给 Google 并消耗套餐；无逐次授权弹窗。「只读」会话不开放推理。
 
@@ -45,7 +47,7 @@
 
 1. 适用于 Windows x64 的 DSH Desktop（受限模式实测 `0.3.0-rc.5`），不支持普通 `dsh web`。使用本地标准会话。先确认官方 Antigravity CLI 已登录，`agy models` 和 `agy usage --json` 正常。
 2. 本版只接受 `%LOCALAPPDATA%\agy\bin\agy.exe` 的已验证 **1.5.32** 构建。摘要不同或自定义配置不受支持时会拒绝调用；不要绕过检查或为此降级 CLI。
-3. 下载 [v0.7.1 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.7.1/local-dsh-agy-assistant-0.7.1.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.7.1.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
+3. 下载 [v0.7.2 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.7.2/local-dsh-agy-assistant-0.7.2.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.7.2.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
 4. 先在标准会话中查询 `agy_models` 和 `agy_usage`。本版默认 Helium High。2026-12-19 已在临时工作区实测该模型的单轮代码审查；独立权限测试中，读取父目录标记、写入测试文件和执行回显命令均被 CLI 明确拒绝。仅覆盖该构建与上述操作。
 
 ## CLI 更新与诊断
@@ -90,7 +92,9 @@
 
 单次最多 24,000 UTF-8 字节，不传文件路径、整个会话或 DSH 工具链。可指定 `model` 为上表查询到的完整 ID，默认 Gemini Helium High（`gemini-helium-high`）。一个插件实例同时只接一个委派，不回退模型、不自动重试。点 DSH 的停止按钮取消当前调用；已经发生的服务端消耗不退还。输出超过 12,000 字符会标记截断。
 
-CLI 等待回答的上限：手动及自动 L1–2 为 75 秒，L3 为 180 秒，L4–5 为 300 秒。推理进程在此基础上另留 15 秒供启动和退出；模型目录与额度查询各限 18 秒。后台任务可用 `agy_cancel` 提前停止。超时不代表未计费。
+CLI 等待回答的上限：手动及自动 L1–2 为 75 秒，L3 为 180 秒，L4–5 为 300 秒。推理进程在此基础上另留 15 秒供启动和退出；模型目录与额度查询各限 60 秒。后台任务可用 `agy_cancel` 提前停止。超时不代表未计费。
+
+额度面板与 `/agy-usage` 区分超时、登录失效、权限拒绝、网络异常和未识别的查询失败。分类来自本地计时或可识别的 CLI 诊断，不展示原始错误。刷新失败时上次读数仅供参考，委派前仍重新查询，额度未知时不发送。延长等待不能修复网络中断。
 
 ## 如何看委派记录
 

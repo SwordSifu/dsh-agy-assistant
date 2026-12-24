@@ -70,7 +70,7 @@ try {
       await assert.rejects(readFile(inside),{code:'ENOENT'})
       console.log('read-only workspace write denied',code.trim())
     } finally {check.terminate();await check.waitForExit()}
-    const session={id:policy.sessionId,header:{id:policy.sessionId},append(){}},exec={agent:{session},signal:AbortSignal.timeout(live?190000:110000)}
+    const session={id:policy.sessionId,header:{id:policy.sessionId},append(){}},exec={agent:{session},signal:AbortSignal.timeout(live?360000:330000)}
     ctx.provide('sandboxPolicy',{resolve:()=>({...policy})})
     ctx.provide('workingDirectory',{host:()=>undefined,get:()=>root})
     ctx.provide('agents',{get:()=>undefined})
@@ -119,7 +119,7 @@ try {
     assert.ok(version.trim()==='1.5.32','Unexpected or missing CLI version')
     console.log('verified agy 1.5.32 --version OK')
     if(process.argv[2]==='--queries') {
-      const query=args=>run(ctx.subprocess,root,args,AbortSignal.timeout(18000),undefined,prepare)
+      const query=args=>run(ctx.subprocess,root,args,AbortSignal.timeout(74000),undefined,prepare)
       const models=catalog(await query(['models']))
       console.log('supported models',models.length,'default available',models.includes(defaultModel))
       const quotas=usage(await query(['usage','--json']))

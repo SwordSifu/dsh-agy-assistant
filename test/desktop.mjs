@@ -13,7 +13,7 @@ const mode = process.argv[2]
 try {
   await ctx.plugin(req('@deepseek-ai/dsh-subprocess-local').default)
   const sp = ctx.subprocess
-  const signal = AbortSignal.timeout(125000)
+  const signal = AbortSignal.timeout(360000)
   if (mode === 'probe') await scratch(async root => {
     const cwd = join(root, 'case'), file = join(root, 'canary.txt')
     const secret = randomUUID()

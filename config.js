@@ -13,6 +13,7 @@ const { z: schema } = host('zod')
 export const Config = z.object({
   mode: z.union(['manual','preview','economy','balanced','performance']).default(defaults.mode).volatile(),
   workspace: z.string().default('').volatile(),
+  workspaceAuto: z.boolean().default(false).volatile(),
   allowed: z.string().default(defaults.allowed).volatile(),
   defaultModel: z.string().default(defaults.defaultModel).volatile(),
   adaptive: z.boolean().default(true).volatile(),

@@ -16,7 +16,7 @@ const targets = {
 
 export const defaults = Object.freeze({
   mode: 'manual', workspace: '', allowed: tiers.join(','), defaultModel: 'gemini-helium-high',
-  adaptive: true, stopPercent: 10, savePercent: 30,
+  adaptive: true, stopPercent: 10, savePercent: 30, workspaceAuto: false,
 })
 
 function workspacePath(value) {
@@ -36,7 +36,8 @@ function workspacePath(value) {
 
 export function validateSettings(settings = {}) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw Error('路由设置必须是对象。')
-  const { mode, workspace, allowed, defaultModel, adaptive, stopPercent, savePercent } = { ...defaults, ...settings }
+  const { mode, workspace, allowed, defaultModel, adaptive, stopPercent, savePercent, workspaceAuto } = { ...defaults, ...settings }
+  if (typeof workspaceAuto !== 'boolean') throw Error('工作区自动委派授权必须是布尔值。')
   if (!['manual', 'preview', 'balanced', 'economy', 'performance'].includes(mode)) throw Error('路由模式无效。')
   const path = workspacePath(workspace)
   if (mode !== 'manual' && !path) throw Error('请指定自动委派或预览的工作区绝对路径。')
@@ -49,7 +50,7 @@ export function validateSettings(settings = {}) {
       !Number.isInteger(savePercent) || savePercent <= stopPercent || savePercent >= 60) {
     throw Error('停止阈值必须是 10–50 的整数，节约阈值必须是大于停止阈值且小于 60 的整数。')
   }
-  return { mode, workspace: path, allowed: ids.join(','), defaultModel, adaptive, stopPercent, savePercent }
+  return { mode, workspace: path, allowed: ids.join(','), defaultModel, adaptive, stopPercent, savePercent, workspaceAuto }
 }
 
 export class QuotaStop extends Error {

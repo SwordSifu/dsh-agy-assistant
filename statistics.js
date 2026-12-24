@@ -1,6 +1,9 @@
+import { queryMessages } from './cli.js'
+
 // Only bounded, session-local metadata. Never keep the job, task text, response or error.
 const limit = 50
 const stages = {
+  ...queryMessages,
   selection:'候选编号校验',
   protocol:'CLI 事件格式异常', unexpectedTool:'意外工具调用', cliExit:'CLI 非零退出',
   missingResult:'缺少最终事件', cliStatus:'CLI 未返回成功状态', turnCount:'轮数异常',

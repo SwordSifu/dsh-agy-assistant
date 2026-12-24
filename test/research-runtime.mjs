@@ -78,7 +78,7 @@ async function exercise(root) {
   await ctx.plugin(req('@deepseek-ai/dsh-subagent').SubagentRuntime,{maxActiveSubagents:1})
   const mount=()=>ctx.plugin(plugin)
   const fiber=mount(); await fiber
-  const signal=AbortSignal.timeout(live?210000:90000)
+  const signal=AbortSignal.timeout(live?360000:90000)
   const cmd=async text=>(await ctx.commands.execute(parent,`/agy-research ${text}`,[],signal)).result
   const tool=(name,args={})=>ctx.tools.get(name).execute(args,{agent:parent,signal})
   if(live){

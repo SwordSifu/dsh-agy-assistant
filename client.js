@@ -13,12 +13,18 @@ window.__ModuleLoader__.load({
     const models = tiers.flat()
     const defaults = {
       mode: 'manual', workspace: '', allowed: models.join(','), defaultModel: 'gemini-helium-high',
-      adaptive: true, stopPercent: 10, savePercent: 30,
+      adaptive: true, stopPercent: 10, savePercent: 30, workspaceAuto: false,
     }
     const zh = {
-      balance:'套餐剩余', refresh:'刷新额度', updating:'查询中…', updated:'更新于 ', hours:'5 小时', week:'每周', unknown:'未知',
+      balance:'套餐剩余', refresh:'刷新额度', updating:'查询中（可等待 60 秒）…', updated:'更新于 ', hours:'5 小时', week:'每周', unknown:'未知',
       noSession:'请先打开一个本地会话，再返回此页。', restricted:'需要本地会话；受限模式还需可用的 Windows 沙箱。',
-      quotaError:'未能更新额度。请检查 agy 登录和网络，或在会话中输入 /agy-usage。',
+      quotaError:'未能更新额度。请在本地会话中输入 /agy-usage 检查。',
+      queryTimeout:'查询超时。请检查网络或代理后再刷新。', queryLogin:'请在官方 agy CLI 重新登录。',
+      queryDenied:'查询被拒绝。请检查会话权限、沙箱和账号访问权限。', queryNetwork:'连接失败。请检查网络、代理和证书。',
+      queryFailed:'查询失败。请检查官方 CLI 版本和本地配置。',
+      workspaceAuto:'也允许在「工作区内修改」模式自动委派',
+      sandboxHint:'将脱敏片段发送给 Google 并消耗额度。Windows ACL 仅部分限制写入，不隔离读取。只读会话不发起推理。',
+      fullOnly:'自动委派仅限完全访问。', bothModes:'自动委派已覆盖完全访问和工作区内修改。',
       stale: '刷新失败，显示上次查询结果。',
       summary: '查看剩余额度、设置委派方式与 Gemini 档位', mode: '委派方式', workspace: '工作区绝对路径',
       manual: '仅手动', preview: '只预览', balanced: '自动 · 均衡', economy: '自动 · 节约', performance: '自动 · 性能优先',
@@ -40,9 +46,15 @@ window.__ModuleLoader__.load({
       reset: '恢复默认值', discard: '放弃草稿', dirty: '尚未保存', saving: '正在保存…', saved: '已保存', save: '保存',
     }
     const en = {
-      balance:'Plan remaining', refresh:'Refresh quota', updating:'Checking…', updated:'Updated ', hours:'5 hours', week:'Weekly', unknown:'Unknown',
+      balance:'Plan remaining', refresh:'Refresh quota', updating:'Checking (up to 60s)…', updated:'Updated ', hours:'5 hours', week:'Weekly', unknown:'Unknown',
       noSession:'Open a local session first, then return here.', restricted:'Use a local session. Restricted sessions require a Windows sandbox.',
-      quotaError:'Could not update quota. Check agy sign-in and connectivity, or run /agy-usage in chat.',
+      quotaError:'Could not update quota. Run /agy-usage in a local session.',
+      queryTimeout:'Query timed out. Check your network or proxy before refreshing.', queryLogin:'Sign in again using the official agy CLI.',
+      queryDenied:'Query denied. Check the session policy, sandbox and account permissions.', queryNetwork:'Connection failed. Check network, proxy and certificates.',
+      queryFailed:'Query failed. Check the official CLI build and local configuration.',
+      workspaceAuto:'Also allow automatic delegation in workspace-write sessions',
+      sandboxHint:'Sends sanitized snippets to Google and uses quota. Windows ACL partially limits writes but does not isolate reads. Read-only sessions never run inference.',
+      fullOnly:'Automatic delegation requires full access.', bothModes:'Automatic delegation covers full access and workspace-write.',
       stale: 'Refresh failed. Showing the previous result.',
       summary: 'Remaining quota, delegation and Gemini tiers', mode: 'Delegation', workspace: 'Absolute workspace path',
       manual: 'Manual only', preview: 'Preview only', balanced: 'Auto · Balanced', economy: 'Auto · Economy', performance: 'Auto · Performance',
@@ -65,8 +77,8 @@ window.__ModuleLoader__.load({
     }
 
     // This browser script cannot import the Host router. Keep validation in sync via contract tests.
-    function validate({ mode, workspace, allowed, defaultModel, adaptive, stopPercent, savePercent }) {
-      if (!modes.includes(mode) || typeof adaptive !== 'boolean') return 'invalid'
+    function validate({ mode, workspace, allowed, defaultModel, adaptive, stopPercent, savePercent, workspaceAuto }) {
+      if (!modes.includes(mode) || typeof adaptive !== 'boolean' || typeof workspaceAuto !== 'boolean') return 'invalid'
       const path = workspace.trim().replaceAll('/', '\\')
       if (path || mode !== 'manual') {
         const drive = /^[A-Za-z]:\\/.test(path)
@@ -87,7 +99,7 @@ window.__ModuleLoader__.load({
       const error = state.status !== 'ready' || !state.value ? 'unavailable'
         : !state.writable || !Number.isInteger(state.revision) ? 'readonly'
         : draft && draft.revision !== state.revision ? 'conflict' : validate(value)
-      const consent = automatic(value.mode) && (!automatic(current.mode) || current.workspace !== value.workspace)
+      const consent = automatic(value.mode) && (!automatic(current.mode) || current.workspace !== value.workspace || (value.workspaceAuto && !current.workspaceAuto))
       const ops = Object.keys(defaults).filter(field => current[field] !== value[field])
         .map(field => ({ op: 'set', path: [field], value: value[field] }))
       const ready = !error && ops.length > 0 && (!consent || draft?.approved === value.workspace)
@@ -116,10 +128,15 @@ window.__ModuleLoader__.load({
       })
     }
 
+    const errorKeys = ['queryTimeout','queryLogin','queryDenied','queryNetwork','queryFailed','restricted']
     async function queryQuota(remote, id, signal) {
       const response = await remote.commands.execute(id, '/agy-usage', [], signal)
       const result = response.ok && response.value?.result
-      if (result?.kind !== 'success') throw Error(result?.text?.startsWith('请使用本地完全访问会话') ? 'restricted' : 'quotaError')
+      if (result?.kind !== 'success') {
+        const text=typeof result?.text==='string'?result.text:''
+        if (text.startsWith('请使用本地完全访问会话')) throw Error('restricted')
+        throw Error(errorKeys.find(key=>text.startsWith(`[${key}]`)) ?? 'quotaError')
+      }
       return parseBalances(result.text)
     }
 
@@ -135,8 +152,9 @@ window.__ModuleLoader__.load({
           const rows = await load(id,controller.signal)
           if (!controller.signal.aborted) set({ rows, time:new Date().toLocaleString() })
         } catch (error) {
-          if (!controller.signal.aborted) set(prev => error?.message === 'restricted' ? {error:'restricted'}
-            : prev.rows ? {rows:prev.rows,time:prev.time,error:'stale'} : {error:'quotaError'})
+          const key=errorKeys.includes(error?.message)?error.message:'quotaError'
+          if (!controller.signal.aborted) set(prev => key==='restricted' ? {error:key}
+            : {rows:prev.rows,time:prev.time,error:key})
         } finally { if (pending.current === controller) pending.current = null }
       }
       useEffect(() => {
@@ -148,7 +166,7 @@ window.__ModuleLoader__.load({
           state.time && h('small',{role:'status'},t('updated'),state.time),
           h('button',{type:'button',disabled:!id || state.busy,onClick:refresh},t(state.busy?'updating':'refresh'))),
         state.busy && !state.rows && h('progress',{'aria-label':t('updating')}),
-        (!id || state.error) && h('small',{role:'status'},t(id ? state.error : 'noSession')),
+        (!id || state.error) && h('small',{role:'status'},t(id ? state.error : 'noSession'),state.rows && ` ${t('stale')}`),
         state.rows && h('div',{className:'agy-grid'},...state.rows.map(({group,values}) =>
           h('div',{key:group},h('strong',null,group),...values.map((value,i) => {
             const label = t(i ? 'week' : 'hours')
@@ -212,6 +230,7 @@ window.__ModuleLoader__.load({
       const disabled = busy || error === 'readonly' || error === 'conflict'
       const ids = value.allowed.split(',').map(id => id.trim())
       function edit(patch, approved) {
+        if (patch.workspace !== undefined || (patch.mode && !automatic(patch.mode))) patch={...patch,workspaceAuto:false}
         setDraft({ revision: draft?.revision ?? state.revision, value: { ...value, ...patch }, approved })
         setNotice('')
       }
@@ -238,12 +257,13 @@ window.__ModuleLoader__.load({
         h(QuotaBoundary, { fallback:h('small',{role:'status'},t('quotaError')) },
           h(BalancePanel, { t, useSessions, load })),
         h('div', { role: 'status' }, t('current'), t(state.value.mode),
-          automatic(state.value.mode) && h('small', null, t('active'), h('code', { dir: 'ltr' }, state.value.workspace))),
+          automatic(state.value.mode) && h('small', null, t('active'), h('code', { dir: 'ltr' }, state.value.workspace),t(state.value.workspaceAuto?'bothModes':'fullOnly'))),
         h('fieldset', { disabled },
           h('div', { className: 'agy-grid' }, select('mode', 'mode', modes),
             h('label', null, t('workspace'), h('input', { value: value.workspace, placeholder: 'D:\\projects\\app',
               spellCheck: false, onChange: e => edit({ workspace: e.target.value }) }))),
           h('small', null, t(value.mode === 'manual' ? 'manualHint' : 'scope')),
+          automatic(value.mode) && h('label',null,checkbox(value.workspaceAuto,workspaceAuto=>edit({workspaceAuto})),t('workspaceAuto'),h('small',null,t('sandboxHint'))),
           value.mode === 'preview' && h('small', null, t('previewHint'))),
         h('fieldset', { disabled },
           select('defaultModel', 'model', models.filter(id => ids.includes(id) || id === value.defaultModel)),

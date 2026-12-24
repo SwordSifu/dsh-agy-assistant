@@ -4,6 +4,8 @@
 
 ## 接续点
 
+- [x] 0.7.2：以 0.7.1（e7e0e16）为基线，单查预算改为 60 秒，按固定类别提示错误。工作区自动委派需独立授权；保持只读进程、逐轮限制和单次提交。Desktop rc.5 下以 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/workspace-host.mjs` 检验真实 DSH 后台回传及 Windows ACL，使用合成会话与离线 CLI 替身，不代表真实模型推理或在线 GUI 验收。
+
 - [x] 0.7.1-dev.1：在 0.7.0（07ddd21）上拆分本会话内存控制与外部执行权限。只读、工作区内修改仅放行状态、统计和取消。
 - [x] 0.7.1-dev.2：Desktop rc.5 正常宿主下 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/sandbox-host.mjs --cli-version`。内层 workspace-write、Windows ACL partial：合成进程管道往返、目录内写、同级目录写拒绝、取消退出通过；官方 CLI 返回 1.5.32。省略参数仅跑合成进程。受限外层无法再准备 ACL（Win32 5）。只在一次性目录验证，不能推出读取隔离或硬链接保护。
 - [x] 0.7.1-dev.3：同一探针 `--queries` 校验真实版本、目录与额度；`--tools` 在隔离 Cordis 和合成会话中测试注册工具。两种受限策略都将固定查询收紧为 read-only。rc.5 实测普通文件拒写、模型列表和四项额度；不是在线 GUI 或推理验收。
