@@ -1,6 +1,20 @@
-# Antigravity 工程助手 · 0.7.2
+# Antigravity 工程助手 · 0.8.0-rc.1
 
-为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案与只读研究助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.7.2/ROADMAP.md)。
+[候选版安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0-rc.1/local-dsh-agy-assistant-0.8.0-rc.1.tgz) 新增人工命令 `/agy-patch`。按下方安装步骤使用该包；稳定版 0.7.2 不包含该命令。Helium High 已通过一次虚构项目验收（修复比较符、新增边界测试、Git 副本应用及还原），不代表其他模型或真实项目也能通过。
+
+### 预览候选补丁（预发布）
+
+仅限「仅手动」模式、本地完全访问主会话和可信目录。在聊天输入框手工输入，例如：
+
+```text
+/agy-patch {"question":"修复边界判断并补充用例","files":["src/main.js"],"create":["test/boundary.js"]}
+```
+
+1. 首次只在本机预览，不调用模型。至少指定一个已有文件；`create` 可省略，目标必须不存在且父目录已存在。合计最多 8 个文件、16 处修改或新增。核查路径和内容，敏感信息检测不能代替人工审查。
+2. 仅当同意向 Google 发送要求、相对路径和已有文件全文并消耗套餐时，5 分钟内输入 `/agy-patch send 确认码`。确认码一次有效。放弃预览用 `/agy-patch cancel`；已启动的后台任务用 `agy_status` 查看、`agy_cancel` 取消。不能撤回已提交的材料或费用。
+3. 父会话收到未应用的 JSON 候选，包含变更清单、摘要和统一 Diff。补丁及上下文可能进入会话历史。回传含说明最多 12000 UTF-8 字节，超限整批拒绝，不截断、不重发。按不可信数据处理，应用前独立复核原文摘要、目标空缺与代码；不自动写入、运行或合入。
+
+为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案、只读研究和候选补丁助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.8.0-rc.1/ROADMAP.md)。
 
 **工作区自动委派默认关闭，升级不会扩大旧授权。** 在「插件 → Antigravity 工程助手 → 配置」选择自动模式（节约、均衡或性能优先），填入本地工作区绝对路径，勾选「也允许在『工作区内修改』模式自动委派」，确认向 Google 外发并保存。当前会话目录和沙箱根目录都必须与授权路径匹配。修改路径或切换到非自动模式时，配置页会取消此勾选。
 

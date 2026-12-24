@@ -7,13 +7,20 @@ const hash = data => createHash('sha256').update(data).digest('hex')
 const check = ok => { if (!ok) throw Error('Invalid research request or evidence') }
 const maxBytes = 24000
 
-// Trusted local checkout only. Do not follow links or read a growing file unboundedly.
-async function source(root, name, signal) {
+export function sourceParts(name) {
   check(typeof name === 'string' && name.length <= 200 && /\.(?:js|mjs|ts|tsx|jsx|py|rs|go|java|kt|md|css|html)$/i.test(name))
-  let path = root
-  for (const part of name.split('/')) {
+  const parts = name.split('/')
+  for (const part of parts) {
     check(/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(part) && !part.endsWith('.') &&
       !/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)|node_modules|credentials?|secret|password|private[_-]?key/i.test(part))
+  }
+  return parts
+}
+
+// Trusted local checkout only. Do not follow links or read a growing file unboundedly.
+async function source(root, name, signal) {
+  let path = root
+  for (const part of sourceParts(name)) {
     path = join(path, part)
     check(!(await lstat(path)).isSymbolicLink())
   }

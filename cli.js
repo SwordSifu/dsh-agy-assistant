@@ -196,7 +196,10 @@ async function launch(sp, cwd, args, signal, protocol, prepare) {
       if (protocol) {
         const lines = text.split('\n'); text = lines.pop()
         for (const line of lines) if (line.trim()) {
-          if (!job.stdin.writableEnded) await checkCustomizations()
+          if (!job.stdin.writableEnded) {
+            await protocol.beforeInput?.()
+            await checkCustomizations()
+          }
           signal.throwIfAborted()
           protocol.line(line, data => job.stdin.end(data))
         }

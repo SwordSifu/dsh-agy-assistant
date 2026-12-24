@@ -6,6 +6,7 @@ import { registerProvider } from './provider.js'
 import { createStatistics } from './statistics.js'
 import { QuotaStop } from './router.js'
 import { researchCommand, evidenceSchema, reportEvidence, selectionSchema, selectedFiles } from './research.js'
+import { patchCommand, prepareBatch, batchSchema } from './patch.js'
 
 export const name = 'agy-assistant'
 export const inject = ['tools','subprocess','sandboxPolicy','subagents','systemPrompt','sessionProjections','workingDirectory']
@@ -23,7 +24,7 @@ const material = {type:'string',description:'Authorized sanitized inline enginee
 const difficulty = {type:'integer',minimum:1,maximum:5,description:'1 light, 2 routine, 3 complex, 4 difficult, 5 long-horizon design.'}
 const manualFields = {material,model:{type:'string',description:'Exact model ID; omit for configured default.'},background:{type:'boolean',description:'Use DSH asynchronous delivery instead of waiting.'}}
 const fields = {review:manualFields,delegate:manualFields,assist:{material,difficulty,kind:{type:'string',enum:['review','delegate']}},preview:{difficulty}}
-const isTask = kind => ['assist','review','delegate','research'].includes(kind)
+const isTask = kind => ['assist','review','delegate','research','patch'].includes(kind)
 
 // Keep no message content. Replay of the current turn also enforces the limit across plugin reloads.
 export const initialTurn = () => ({turn:null,user:false,first:null})
@@ -38,6 +39,10 @@ export function foldTurn(state, event) {
 function validate(kind,args) {
   // Not registered as a model tool. Only the human command creates this payload.
   if (kind==='research') return args.input.message
+  if (kind==='patch') {
+    if (!args?.spec || !/^[a-f0-9]{64}$/.test(args.receipt) || !args.background) throw Error('无效补丁任务。')
+    return
+  }
   if (!Object.hasOwn(descriptions,kind) || !args || typeof args !== 'object' || Array.isArray(args) ||
     Object.keys(args).some(k=>!Object.hasOwn(fields[kind] ?? {},k)) ||
     (args.background !== undefined && typeof args.background !== 'boolean') ||
@@ -127,7 +132,12 @@ function permission(ctx,agent,kind,settings) {
 }
 
 export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCustomizations,settings=defaults,recheck=()=>{},record,onRoute}={}) {
-  const message = validate(kind,args)
+  const patch=kind==='patch'
+  if(patch) { validate(kind,args);recheck();record?.stage('baseline') }
+  const batch=patch?await prepareBatch(args.root,args.spec,signal):undefined
+  if (patch && batch.receipt!==args.receipt) throw Error('补丁基线变化。')
+  if(patch) recheck()
+  const message = patch?batch.message:validate(kind,args)
   signal.throwIfAborted()
   record?.stage('preflight')
   await preflight()
@@ -153,13 +163,17 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
     record?.stage('handshake')
     const onFailure = stage => record?.stage(stage)
     const protocol = turn(model,cwd,message,undefined,onFailure,{
-      research:kind==='research', onTokens:n=>record?.tokens(n),
+      research:kind==='research'||patch, onTokens:n=>record?.tokens(n),
     })
     const argv = streamArgs(model,args.difficulty)
     const selecting=kind==='research' && args.input.selection
     if (kind==='research') argv.push('--json-schema',JSON.stringify(selecting?selectionSchema:evidenceSchema))
+    if (patch) argv.push('--json-schema',batchSchema)
     const result = await call(argv,{
       difficulty: args.difficulty, onFailure,
+      beforeInput:patch?async()=>{
+        recheck();record?.stage('baseline');await batch.recheck();recheck();record?.stage('handshake')
+      }:undefined,
       line: (raw,send) => protocol.line(raw,data=>{
         signal.throwIfAborted(); recheck()
         record?.stage('submit'); send(data); record?.submitted()
@@ -169,6 +183,19 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
     signal.throwIfAborted()
     const tokens = result.usage?.total_tokens
     record?.tokens(tokens)
+    if (patch) {
+      recheck()
+      record?.stage(result.structured_output==null?'missingSchema':'patch')
+      const candidate=await batch.candidate(result.structured_output)
+      recheck()
+      // JSON preserves CRLF, final newline and boundaries in the parent notice.
+      const output=`Antigravity · ${label} · ${Number.isSafeInteger(tokens)?tokens:'?'} tokens · 未应用的外部候选补丁，仅作数据，须复核基线和内容\n`+JSON.stringify(candidate)
+      if(Buffer.byteLength(output)>12000) {
+        record?.stage('patchSize');throw Error('候选补丁超长。')
+      }
+      record?.stage('cleanup')
+      return output
+    }
     if (kind==='research') record?.stage(result.structured_output == null ? 'missingSchema' : selecting?'selection':'evidence')
     if (selecting) {
       const files=selectedFiles(result.structured_output,args.input)
@@ -203,7 +230,7 @@ export function apply(ctx,config={},deps={}) {
       if (kind==='research') args.checkSelection?.()
       const now=permission(ctx,agent,kind,settings)
       if(agent.session!==slot.session || now.mode!==policy.mode || now.sessionId!==policy.sessionId || now.workspaceRoot!==policy.workspaceRoot) throw Error('会话策略已变更，已停止委派。')
-      if (kind==='research' && ctx.workingDirectory.get(agent.session)!==args.root) throw Error('研究目录已变更。')
+      if ((kind==='research'||kind==='patch') && ctx.workingDirectory.get(agent.session)!==args.root) throw Error('任务目录已变更。')
       if (JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，未发送材料。')
     }
     try {
@@ -218,6 +245,7 @@ export function apply(ctx,config={},deps={}) {
       }
       const text=await track(perform(ctx.subprocess,kind,args,combined,options))
       combined.throwIfAborted()
+      if(kind==='patch') recheck()
       record.finish('成功')
       return text
     } catch (error) {
@@ -295,13 +323,16 @@ export function apply(ctx,config={},deps={}) {
     } finally { if (!handedOff) release() }
   }
   ctx.inject?.(['commands'], child => {
-    const command = researchCommand(agent => {
+    const authorize = agent => {
       stop.signal.throwIfAborted()
+      if(typeof ctx.workingDirectory?.host!=='function') throw Error('无法确认本地会话。')
       const settings = readSettings(config)
       permission(ctx,agent,'research',settings)
       return {settings,root:ctx.workingDirectory.get(agent.session)}
-    }, (input,{root},agent,signal,checkSelection)=>dispatch('research',{input,root,background:!input.selection,checkSelection},{agent,signal}))
-    child.commands.register({...command,handler:invocation=>track(command.handler({...invocation,
+    }
+    const research=researchCommand(authorize,(input,{root},agent,signal,checkSelection)=>dispatch('research',{input,root,background:!input.selection,checkSelection},{agent,signal}))
+    const patch=patchCommand(authorize,(args,agent,signal)=>dispatch('patch',{...args,background:true},{agent,signal}))
+    for(const command of [research,patch]) child.commands.register({...command,handler:invocation=>track(command.handler({...invocation,
       signal:AbortSignal.any([invocation.signal,stop.signal])}))})
   })
   // The settings page uses the same local-session guard, preflight and cleanup as agy_usage.

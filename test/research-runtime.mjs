@@ -1,20 +1,23 @@
-// Offline by default. Either explicit live flag consumes Google plan quota once.
+// Offline by default. Each explicit live flag consumes Google plan quota once.
 // Requires the pinned Windows CLI on disk for the production preflight only.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { subscribe } from 'node:diagnostics_channel'
-import { access, writeFile, unlink } from 'node:fs/promises'
+import { access, writeFile, unlink, readFile } from 'node:fs/promises'
 import * as plugin from '@local/dsh-agy-assistant'
 import { scratch } from '../cli.js'
 import { defaults } from '../router.js'
+import { patchSpec, verifyPatch, mockPatch } from './verify-patch.mjs'
 
 const req = createRequire(join(process.env.DSH_INSTALL_DIR,'package.json'))
 const { Context } = req('@deepseek-ai/cordis')
 const ctx = new Context()
 const liveSelect=process.argv[2]==='--live-select-once'
-const live=liveSelect || process.argv[2]==='--live-synthetic-once'
+const livePatch=process.argv[2]==='--live-patch-once'
+const live=livePatch || liveSelect || process.argv[2]==='--live-synthetic-once'
 assert.ok(process.argv.length===2 || (process.argv.length===3 && live),'Unknown test mode')
 const events = [], notices = [], jobs = []
 let mode, ready, delivery, submissions = 0
@@ -50,7 +53,11 @@ function spawn({argv,cwd,signal}) {
     stdin.on('data',chunk=>{
       submissions++; job.input=JSON.parse(chunk).message.content; ready.resolve()
       if(mode==='hold') return
-      const report=mode==='select'?{ids:[1]}:{summary:'synthetic finding',evidence:[{name:'a.js',line:mode==='invalid'?99:1,quote:'export const x = 27'}]}
+      const report=mode==='rehearse'?mockPatch(JSON.parse(job.input.split('\n').at(-1)).baseline):mode.startsWith('patch')?{
+        baseline:JSON.parse(job.input.split('\n').at(-1)).baseline,
+        changes:[{id:1,edits:[{start:1,before:['export const x = 27'],after:['export const x = 28']}]},
+          {id:2,lines:['// '+ 'x'.repeat(mode==='patch-large'?12000:10500)+' END']}],
+      }:mode==='select'?{ids:[1]}:{summary:'synthetic finding',evidence:[{name:'a.js',line:mode==='invalid'?99:1,quote:'export const x = 27'}]}
       finish(JSON.stringify({event:'result',result:{status:'SUCCESS',num_turns:2,json_schema:JSON.parse(argv[argv.indexOf('--json-schema')+1]),response:JSON.stringify(report),
         structured_output:report,usage:{total_tokens:123}}})+'\n')
     })
@@ -78,14 +85,37 @@ async function exercise(root) {
   await ctx.plugin(req('@deepseek-ai/dsh-subagent').SubagentRuntime,{maxActiveSubagents:1})
   const mount=()=>ctx.plugin(plugin)
   const fiber=mount(); await fiber
-  const signal=AbortSignal.timeout(live?360000:90000)
+  const signal=AbortSignal.timeout(live?420000:90000)
   const cmd=async text=>(await ctx.commands.execute(parent,`/agy-research ${text}`,[],signal)).result
   const tool=(name,args={})=>ctx.tools.get(name).execute(args,{agent:parent,signal})
+  const acceptance=async()=>{
+    const command=async text=>(await ctx.commands.execute(parent,`/agy-patch ${text}`,[],signal)).result
+    const preview=await command(JSON.stringify(patchSpec))
+    assert.equal(preview.kind,'success',preview.text)
+    assert.match(preview.text,/gemini-helium-high/)
+    const baseline=preview.text.match(/基线 ([a-f0-9]{64})/)[1]
+    delivery=Promise.withResolvers();ready=Promise.withResolvers();mode='rehearse'
+    const start=performance.now()
+    const receipt=await command(preview.text.match(/send [a-f0-9]{16}/)[0])
+    assert.equal(receipt.kind,'success',receipt.text)
+    const timer=setTimeout(()=>delivery.reject(Error('missing patch delivery; no retry')),live?240000:15000)
+    const notice=await delivery.promise.finally(()=>clearTimeout(timer))
+    console.log('patch ms',Math.round(performance.now()-start),await tool('agy_stats'))
+    assert.equal(notice.source.stopReason,'completed');assert.equal(ctx.subagents.capacityOf(parent).running,0)
+    const body=notice.content.find(c=>c.text?.includes('patchDigest'))?.text
+    assert.ok(body?.includes('gemini-helium-high'))
+    await verifyPatch(root,baseline,JSON.parse(body.slice(body.indexOf('{'))))
+  }
   if(live){
     subscribe('agy-assistant.protocol',event=>console.log('protocol',event))
     assert.equal(defaults.defaultModel,'gemini-helium-high')
     const quota=async()=>console.log((await tool('agy_usage')).split('\n')[0])
     await quota()
+    if(livePatch){
+      try {await acceptance();assert.equal(notices.length,1)}
+      finally {await quota().catch(()=>console.log('post quota unavailable'));await fiber.dispose()}
+      return
+    }
     if(liveSelect){
       const result=await cmd(JSON.stringify({question:'Select the JavaScript implementation only, not Markdown documentation.',files:['a.js','b.md'],select:true}))
       assert.equal(result.kind,'success',result.text)
@@ -181,18 +211,61 @@ async function exercise(root) {
   assert.equal(ctx.tools.getAll().length,0)
   assert.equal(ctx.subagents.getProvider('agy-assistant'),undefined)
   const next=mount(); await next
-  assert.equal((await cmd(stale)).kind,'error'); await next.dispose()
+  assert.equal((await cmd(stale)).kind,'error')
   assert.equal(notices.length,4); assert.equal(submissions,6); assert.equal(jobs.length,18)
+  const patch=async text=>(await ctx.commands.execute(parent,`/agy-patch ${text}`,[],signal)).result
+  const plan=JSON.stringify({question:'change x and add file',files:['a.js'],create:['new.js']})
+  const patchCode=async()=>{
+    const count=jobs.length,preview=await patch(plan)
+    assert.equal(preview.kind,'success',preview.text);assert.equal(jobs.length,count)
+    return preview.text.match(/send [a-f0-9]{16}/)[0]
+  }
+  async function launchPatch(scenario) {
+    mode=scenario; ready=Promise.withResolvers();delivery=Promise.withResolvers()
+    const code=await patchCode(),before=submissions
+    const receipt=await patch(code)
+    assert.equal(receipt.kind,'success',receipt.text);assert.match(receipt.text,/candidate patch/)
+    assert.equal((await patch(code)).kind,'error')
+    await timeout(Promise.race([ready.promise,delivery.promise]))
+    assert.equal(submissions,before+1,JSON.stringify(notices.at(-1)))
+    assert.ok(jobs.at(-1).argv.includes('plan'));assert.ok(!jobs.at(-1).argv.join('').includes('export const'))
+  }
+  await launchPatch('patch')
+  const notice=JSON.parse(await delivered('completed'))
+  const body=notice.content.find(c=>c.text?.includes('patchDigest'))?.text
+  assert.ok(body,'parent lost or truncated patch')
+  const candidate=JSON.parse(body.slice(body.indexOf('{')))
+  assert.equal(candidate.patchDigest,createHash('sha256').update(candidate.patch).digest('hex'))
+  assert.match(candidate.patch,/\+export const x = 28/);assert.match(candidate.patch,/ END\n$/)
+  assert.equal(candidate.changes.length,2)
+  await launchPatch('patch-large');assert.match(await delivered('error'),/12000/)
+  await launchPatch('hold');assert.match(await tool('agy_status'),/候选补丁/)
+  assert.equal((await patch(await patchCode())).kind,'error')
+  await tool('agy_cancel');await delivered('aborted')
+  await launchPatch('hold');const obsolete=await patchCode()
+  await timeout(next.dispose());await delivered('aborted')
+  assert.equal(ctx.commands.find(parent,'agy-patch'),undefined)
+  const again=mount();await again;assert.equal((await patch(obsolete)).kind,'error');await again.dispose()
+  assert.equal(await readFile(join(root,'a.js'),'utf8'),'export const x = 27')
+  await assert.rejects(access(join(root,'new.js')),{code:'ENOENT'})
+  assert.equal(notices.length,8);assert.equal(submissions,10);assert.equal(jobs.length,30)
+  const last=mount();await last
+  await writeFile(join(root,'a.js'),patchSpecSource)
+  await writeFile(join(root,'b.md'),patchSpecRule)
+  await acceptance();await last.dispose()
+  assert.equal(notices.length,9);assert.equal(submissions,11);assert.equal(jobs.length,33)
   assert.ok(!JSON.stringify([events,notices]).includes('synthetic-file-body'))
   for(const job of jobs){assert.ok(job.exited);await assert.rejects(access(job.cwd),{code:'ENOENT'})}
 }
 
+const patchSpecSource='export const eligible = n => n > 27;'
+const patchSpecRule='Spec: eligible must accept all integers greater than or equal to 27.'
 try {
   await scratch(async root=>{
     const a=join(root,'a.js'), b=join(root,'b.md')
-    await writeFile(a,live?'export const eligible = n => n > 27;':'export const x = 27',{flag:'wx'})
-    await writeFile(b,live?'Spec: eligible must accept all integers greater than or equal to 27.':'synthetic-file-body',{flag:'wx'})
+    await writeFile(a,live?patchSpecSource:'export const x = 27',{flag:'wx'})
+    await writeFile(b,live?patchSpecRule:'synthetic-file-body',{flag:'wx'})
     try {await exercise(root)} finally {await unlink(a);await unlink(b)}
   })
 } finally {await ctx.fiber.dispose()}
-console.log(liveSelect?'Live metadata selection only OK':live?'Live synthetic delivery, two references and teardown OK':'Desktop runtime OK: selection, subset delivery, cancellation, reload, 18 mock jobs cleaned; no CLI launched')
+console.log(livePatch?'Live patch verified and disposed':liveSelect?'Live metadata selection only OK':live?'Live synthetic delivery, two references and teardown OK':'Desktop runtime OK: research, patch digest, size limit, cancellation, reload, 33 mock jobs cleaned; no CLI launched')

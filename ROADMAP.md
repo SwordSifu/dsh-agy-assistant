@@ -4,6 +4,15 @@
 
 ## 接续点
 
+- [x] 0.8.0-dev.1（2026-12-24，基线 2308973）：`patch.js` 仅离线构建候选，不注册命令或工具。`preparePatch(root,{question,files:[name]},signal)` 从可信目录冻结单文件快照，生成带编号、摘要的消息；`patchSchema` 约束回复。接入时须在发送前调用 `recheck()`，不可把摘要当授权。`candidate({id:1,baseline,edits:[{start:1,before:['old'],after:['new']}]})` 按原始行号验证 1–16 处有序、不重叠的整行替换，交付前重读基线，返回统一补丁与原文、结果、补丁摘要。只在内存构造，不写原文件。拒绝 BOM、混合换行、删除文件及模型指定路径。
+- 验证：`node --test test/*.test.js` 与 Desktop Electron `--test --test-isolation=none` 均 87/87。六组独立临时副本通过 `git -c core.autocrlf=false apply` 检查、应用、结果字节及反向还原；本机默认开启自动转换时曾出现 LF 变 CRLF，后续验收必须对比落盘摘要。仅验证模拟输入，不代表已接通 CLI 或适用于有自定义过滤器的仓库。
+- [x] 0.8.0-dev.2（2026-12-24，2308973 + 本地 dev.1）：`prepareBatch(root,{question,files,create:[]},signal)` 至少一个已有文件，新增仅允许宿主预先指定、父目录存在且目标不存在的路径。合计最多 8 个编号（已有在前）、16 处操作。请求、回复、已变更文件结果合计分别限 24000 字节。`batchSchema` 对应 `{baseline,changes:[{id,edits},{id,lines}]}`，未变更的编号可省略；新文件固定 UTF-8 LF。`recheck()` 与 `candidate()` 互斥，每个批次只能尝试交付一次。复核所有基线、目录身份与目标空缺，任一失败不交付部分补丁。仅乐观检测，不提供文件锁、恶意竞态防护或交付后保证；应用前仍须复核。
+- 验证：`node --test test/*.test.js` 和 Desktop Electron `--test --test-isolation=none` 均 95/95，含 8 组 Git 临时副本往返。Desktop `test/research-host.mjs` 与 `test/research-runtime.mjs` 回归通过（既有快照流程、模拟进程），开发包预检 19 文件。未外发、未部署。
+- [x] 0.8.0-dev.3（2026-12-24，2308973 + 本地 dev.1/2）：`/agy-patch` 仅手动、本地完全访问主会话，独立 5 分钟一次码。预览、确认与后台接纳绑定文件身份及内容；握手提交前、结果交付前复核。JSON 候选含说明限 12000 UTF-8 字节，超限不交付，不自动应用。
+- 验证：`node --test test/*.test.js` 与 Desktop Electron `--test --test-isolation=none` 各 103/103；`test/research-runtime.mjs` 无参数实测真实 DSH 后台和模拟进程，含长补丁回传重算摘要、超限拒绝、取消与卸载，合计 30 个模拟进程清理通过。`research-host`、`provider-host`、`workspace-host` 回归通过。开发包预检 19 文件。未部署或实发。
+- [x] 0.8.0-rc.1（2026-12-24，基线 2308973 + dev.1–3）：复核[官方条款](https://antigravity.google/terms/)。Desktop 下 `test/research-runtime.mjs` 默认离线（33 个模拟进程）；显式 `--live-patch-once` 会向 Google 实发虚构项目并消耗套餐，须单独授权。Helium High 一次成功，29.3 秒，CLI 报告 13569 tokens。父会话摘要、比较符修改、新增测试文件均与预期一致，Git 临时副本应用、26/27/28 断言、逆向还原和原件未改均通过。非复杂项目或其他模型保证。
+- [ ] 正式版前：扩大离线多文件回归并复核安装包兼容性。动态读取仍未过关：本机 Windows ACL 两种受限进程均能读取根外公开标记，不开放 CLI 直接编辑副本。
+
 - [x] 0.7.2：以 0.7.1（e7e0e16）为基线，单查预算改为 60 秒，按固定类别提示错误。工作区自动委派需独立授权；保持只读进程、逐轮限制和单次提交。Desktop rc.5 下以 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/workspace-host.mjs` 检验真实 DSH 后台回传及 Windows ACL，使用合成会话与离线 CLI 替身，不代表真实模型推理或在线 GUI 验收。
 
 - [x] 0.7.1-dev.1：在 0.7.0（07ddd21）上拆分本会话内存控制与外部执行权限。只读、工作区内修改仅放行状态、统计和取消。
@@ -26,7 +35,7 @@
 
 |目标|实现与交付|过关及回退|
 |---|---|---|
-|0.8 隔离开发|只复制获准的基线文件，排除凭据、钩子、Git 元数据与链接；CLI 仅编辑副本，返回变更清单及补丁|验证新增/修改、越界、删除、二进制、基线漂移和并发；禁止直接合入，拒绝时销毁副本。worktree 不是安全边界|
+|0.8 候选补丁|仅发送批准的内联快照和目标清单；CLI 返回编号编辑，宿主生成补丁，不自动写入|验证新增/修改、越界、删除、二进制、基线漂移和并发；禁止直接合入。worktree 不是安全边界|
 |0.9 受控测试|优先由宿主按固定测试配方运行，限制环境、网络、时间、输出和子进程；分阶段显示进度|用恶意测试脚本、拒绝却退出 0、超时、残留进程、卸载竞态验证；未隔离则只返回补丁。ACP 仅在确需交互且权限验证后引入|
 |1.0 授权执行|最小 MCP 能力桥：先只读，再批准一次指定仓库、分支、基准 SHA 与补丁摘要；凭据仅留宿主|先模拟，再经授权在测试仓验证冲突拒绝、取消、幂等与远端回读；不暴露通用 shell、全部 DSH 工具或强推。写入后回退须另行授权 revert|
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, rm, link, symlink, mkdir } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, link, symlink, mkdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
@@ -58,15 +58,17 @@ async function setup(t) {
     if(argv[0]==='models') return defaults.defaultModel
     if(argv[0]==='usage') return JSON.stringify({status:'SUCCESS',command:{data:{groups:[{buckets:['5h','weekly'].map(window=>({id:`gemini-${window}`,window,remaining_fraction:f.quota}))}]}}})
     assert.ok(argv.includes('--json-schema'));assert.ok(argv.includes('plan'));assert.ok(!argv.join('').includes('synthetic content'))
-    f.before?.()
+    await f.before?.()
+    await protocol.beforeInput?.()
     protocol.line(JSON.stringify({event:'init',init:{model:defaults.defaultModel,cwd,permission_mode:'request-review'}}),msg=>f.sent.push(msg))
     const schema=JSON.parse(argv[argv.indexOf('--json-schema')+1])
     await f.after?.()
-    protocol.line(JSON.stringify({event:'result',result:{num_turns:1,status:'SUCCESS',response:'mock',structured_output:schema.properties.ids?f.selection:evidence}}))
+    protocol.line(JSON.stringify({event:'result',result:{num_turns:1,status:'SUCCESS',response:'mock',structured_output:schema.properties.changes?f.change:schema.properties.ids?f.selection:evidence}}))
     return protocol.result()
   }})
   t.after(()=>f.dispose())
   f.cmd=(rawInput=JSON.stringify(spec),who=agent)=>commands['agy-research'].handler({agent:who,rawInput,signal})
+  f.patch=(rawInput=JSON.stringify({...spec,create:['new.js']}),who=agent)=>commands['agy-patch'].handler({agent:who,rawInput,signal})
   f.preview=async()=>{
     const result=await f.cmd();assert.equal(result.kind,'success',result.text)
     assert.doesNotMatch(result.text,/synthetic content/)
@@ -76,6 +78,56 @@ async function setup(t) {
 }
 
 const listing=JSON.stringify({...spec,select:true})
+async function patchPreview(f) {
+  const p=await f.patch()
+  assert.equal(p.kind,'success',p.text);assert.doesNotMatch(p.text,/synthetic content|return 42/)
+  assert.match(p.text,/仅发送路径.*new.js/)
+  f.change={baseline:p.text.match(/基线 ([0-9a-f]{64})/)[1],changes:[{id:3,lines:['const z = 1']}]}
+  return p.text.match(/send [a-f0-9]{16}/)[0]
+}
+
+test('patch command is separate, manual, local, parent-only and bound to preview scope',async t=>{
+  const f=await setup(t)
+  assert.equal(f.commands['agy-patch'].recordInput,false);assert.equal(f.tools.agy_patch,undefined)
+  for(const policy of ['workspace-write','read-only']) {f.policy=policy;assert.equal((await f.patch()).kind,'error')}
+  f.policy='danger-full-access';f.remote='remote';assert.equal((await f.patch()).kind,'error');f.remote=undefined
+  f.config.mode='balanced';assert.equal((await f.patch()).kind,'error');f.config.mode='manual'
+  f.agent.options.subagentDepth=1;assert.equal((await f.patch()).kind,'error');f.agent.options.subagentDepth=0
+  const code=await patchPreview(f)
+  assert.equal((await f.cmd(code)).kind,'error')
+  assert.equal((await f.patch(code,{session:{header:{}},options:{}})).kind,'error')
+  await f.patch('cancel');assert.equal((await f.patch(code)).kind,'error')
+  const changed=await patchPreview(f);f.config.stopPercent=15
+  assert.equal((await f.patch(changed)).kind,'error')
+  const stale=await patchPreview(f);await writeFile(join(f.root,'b.md'),'changed')
+  assert.equal((await f.patch(stale)).kind,'error');assert.deepEqual(f.calls,[])
+  const replaced=await patchPreview(f)
+  await rename(join(f.root,'b.md'),join(f.root,'old.md'))
+  await writeFile(join(f.root,'b.md'),'changed')
+  assert.equal((await f.patch(replaced)).kind,'error');assert.deepEqual(f.calls,[])
+})
+
+for(const scenario of ['low','before','after','revoked','oversize','invalid','valid']) test(`patch delivery: ${scenario}`,async t=>{
+  const f=await setup(t),code=await patchPreview(f)
+  const drift=()=>writeFile(join(f.root,'b.md'),'changed')
+  if(scenario==='low') f.quota=0.01
+  if(scenario==='before') f.before=drift
+  if(scenario==='after') f.after=drift
+  if(scenario==='revoked') f.after=()=>{f.policy='read-only'}
+  if(scenario==='oversize') f.change.changes[0].lines=['x'.repeat(12000)]
+  if(scenario==='invalid') f.change.changes[0].path='unexpected.js'
+  assert.equal((await f.patch(code)).kind,'success')
+  const done=await f.done
+  assert.equal((await f.patch(code)).kind,'error')
+  assert.equal(f.sent.length,['low','before'].includes(scenario)?0:1)
+  if(scenario==='valid') {
+    assert.equal(done.stopReason,'completed');assert.match(done.output[0].text,/new file mode/)
+  } else {
+    assert.equal(done.stopReason,'error');assert.deepEqual(done.output,[])
+    assert.doesNotMatch(done.diagnostic,/synthetic content|unexpected.js|const z/)
+    if(scenario==='oversize')assert.match(done.diagnostic,/12000/)
+  }
+})
 async function selectCode(f){
   const preview=await f.cmd(listing)
   assert.equal(preview.kind,'success',preview.text)
