@@ -140,14 +140,18 @@ export function turn(model, cwd, message, onStep, onFailure, {research=false,onT
   }
 }
 
-export async function run(sp, cwd, args, signal, protocol) {
+export async function run(sp, cwd, args, signal, protocol, prepare) {
   signal = AbortSignal.any([signal, AbortSignal.timeout(protocol ? deadlines(protocol.difficulty).processMs : queryMs)])
   signal.throwIfAborted()
   const file = await checkedBinary(signal)
   await checkCustomizations()
   const env = Object.fromEntries(Object.keys(process.env).filter(k => !keep.has(k.toLowerCase())).map(k => [k, undefined]))
   signal.throwIfAborted()
-  const job = sp.spawn({ argv: [file, ...args], cwd, env, signal, graceMs: 800,
+  const argv = prepare ? await prepare([file, ...args], cwd, signal) : [file, ...args]
+  // Only the Desktop sandbox runner needs Electron in Node mode, never bare agy.
+  if (prepare && process.versions.electron && argv[0] === process.execPath) env.ELECTRON_RUN_AS_NODE = '1'
+  signal.throwIfAborted()
+  const job = sp.spawn({ argv, cwd, env, signal, graceMs: 800,
     stdio: { stdin: protocol ? 'pipe' : 'ignore', stdout: 'pipe', stderr: { maxBytes: 2048 } } })
   const done = job.done
   const read = async () => {

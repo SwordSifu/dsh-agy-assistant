@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
     }
     const zh = {
       balance:'套餐剩余', refresh:'刷新额度', updating:'查询中…', updated:'更新于 ', hours:'5 小时', week:'每周', unknown:'未知',
-      noSession:'请先打开一个本地会话，再返回此页。', restricted:'仅支持本地完全访问会话。',
+      noSession:'请先打开一个本地会话，再返回此页。', restricted:'需要本地会话；受限模式还需可用的 Windows 沙箱。',
       quotaError:'未能更新额度。请检查 agy 登录和网络，或在会话中输入 /agy-usage。',
       stale: '刷新失败，显示上次查询结果。',
       summary: '查看剩余额度、设置委派方式与 Gemini 档位', mode: '委派方式', workspace: '工作区绝对路径',
@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
     }
     const en = {
       balance:'Plan remaining', refresh:'Refresh quota', updating:'Checking…', updated:'Updated ', hours:'5 hours', week:'Weekly', unknown:'Unknown',
-      noSession:'Open a local session first, then return here.', restricted:'A local full-access session is required.',
+      noSession:'Open a local session first, then return here.', restricted:'Use a local session. Restricted sessions require a Windows sandbox.',
       quotaError:'Could not update quota. Check agy sign-in and connectivity, or run /agy-usage in chat.',
       stale: 'Refresh failed. Showing the previous result.',
       summary: 'Remaining quota, delegation and Gemini tiers', mode: 'Delegation', workspace: 'Absolute workspace path',
@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
     async function queryQuota(remote, id, signal) {
       const response = await remote.commands.execute(id, '/agy-usage', [], signal)
       const result = response.ok && response.value?.result
-      if (result?.kind !== 'success') throw Error(result?.text === '请使用本地完全访问会话。' ? 'restricted' : 'quotaError')
+      if (result?.kind !== 'success') throw Error(result?.text?.startsWith('请使用本地完全访问会话') ? 'restricted' : 'quotaError')
       return parseBalances(result.text)
     }
 

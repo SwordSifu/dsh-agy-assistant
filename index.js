@@ -9,7 +9,7 @@ import { researchCommand, evidenceSchema, reportEvidence, selectionSchema, selec
 
 export const name = 'agy-assistant'
 export const inject = ['tools','subprocess','sandboxPolicy','subagents','systemPrompt','sessionProjections','workingDirectory']
-const manual = 'Manual mode only, only on explicit user request. Sends sanitized material to Google and consumes plan quota. No project access. Never retry automatically.'
+const manual = 'Manual mode only, only on explicit user request. Sends sanitized material to Google and consumes plan quota. Inline only; Windows ACL does not isolate reads. Never retry automatically.'
 const descriptions = {
   stats:'Show recent delegation outcomes, model choices, elapsed time and reported tokens for this session only. Local, no inference.',
   usage:'Check Antigravity plan quota without inference.', models:'List supported Antigravity model and effort IDs without inference.',
@@ -58,18 +58,62 @@ function inScope(ctx,session,settings) {
   const clean = path => win32.normalize(path).replace(/\\$/, '')
   return typeof cwd === 'string' && win32.isAbsolute(cwd) && clean(cwd) === clean(settings.workspace)
 }
-function guard(ctx,session) {
-  if (!session || ctx.sandboxPolicy.resolve({session}).mode !== 'danger-full-access') throw Error('当前会话策略不支持此插件（仅限完全访问）。')
+function guard(ctx,session,kind) {
+  const policy = session && ctx.sandboxPolicy.resolve({session})
+  const mode = policy?.mode
+  const localControl = kind==='stats' || kind==='status' || kind==='cancel'
+  const eligible = ['models','usage','preview'].includes(kind) || (mode==='workspace-write' && ['review','delegate'].includes(kind))
+  const query = mode!=='danger-full-access' && eligible && session?.id && policy?.sessionId===session.id && policy.workspaceRoot && ctx.get?.('sandbox')
+  if (mode !== 'danger-full-access' && !((localControl || query) && (mode==='workspace-write' || mode==='read-only'))) {
+    throw Error('当前会话策略不允许此操作。受限查询及工作区手动委派需要本地沙箱；自动委派和研究需要完全访问。')
+  }
+  if (mode !== 'danger-full-access' && typeof ctx.workingDirectory?.host !== 'function') throw Error('无法确认本地会话。')
   if (ctx.workingDirectory?.host(session)) throw Error('不支持远程工作区。')
+  return policy
+}
+
+// No project writes. Only manual jobs can proceed beyond the two fixed queries.
+export function queryWrapper(ctx,session,kind,initial,recheck=()=>{},model) {
+  const {mode,workspaceRoot,sessionId}=initial
+  const sandbox=ctx.get('sandbox')
+  const manualJob=mode==='workspace-write' && ['review','delegate'].includes(kind) && typeof model==='string'
+  const sequence=manualJob?['models','usage','turn']:kind==='preview'?['models','usage']:[kind]
+  const check=()=>{
+    recheck()
+    const now=guard(ctx,session,kind)
+    if(now.mode!==mode || now.workspaceRoot!==workspaceRoot || now.sessionId!==sessionId)
+      throw Error('会话策略已变更，已停止查询。')
+  }
+  return async (argv,cwd,signal)=>{
+    signal.throwIfAborted()
+    check()
+    const next=sequence[0]
+    const expected=next==='models'?['models']:next==='usage'?['usage','--json']:next==='turn' && manualJob?streamArgs(model):null
+    if(!expected || JSON.stringify(argv.slice(1))!==JSON.stringify(expected)) throw Error('仅允许固定查询。')
+    sequence.shift()
+    const backend=await sandbox.describe(signal)
+    signal.throwIfAborted()
+    check()
+    if(backend?.runner!=='windows-acl') throw Error('未验证的沙箱后端。')
+    const result=await sandbox.confine([...argv],{mode:'read-only',workspaceRoot,sessionId},signal)
+    signal.throwIfAborted()
+    check()
+    const wrapped=result?.argv
+    if(!['partial','full'].includes(result?.enforcement) || result.enforcement!==backend.enforcement ||
+       !Array.isArray(wrapped) || wrapped.length<2 || wrapped[0]!==process.execPath || wrapped[0]===argv[0] ||
+       wrapped.some(a=>typeof a!=='string')) throw Error('沙箱启动器未通过验证。')
+    return wrapped
+  }
 }
 function permission(ctx,agent,kind,settings) {
   const session = agent?.session
-  guard(ctx,session)
+  const policy=guard(ctx,session,kind)
   if (agent.options?.subagentDepth > 0 || session.header?.delegationDepth > 0 || session.header?.origin === 'subagent') throw Error('请由主会话发起委派。')
   if (kind === 'assist' || kind === 'preview') {
     if (settings.mode === 'manual' || !inScope(ctx,session,settings)) throw Error('当前工作区未启用此方式。')
     if (kind === 'assist' && settings.mode === 'preview') throw Error('只预览模式不发送材料，请使用 agy_preview。')
   } else if (settings.mode !== 'manual') throw Error('仅手动模式允许直接指定委派。')
+  return policy
 }
 
 export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCustomizations,settings=defaults,recheck=()=>{},record}={}) {
@@ -137,19 +181,25 @@ export function apply(ctx,config={},deps={}) {
     return work
   }
   async function execute(agent,job,signal) {
-    const {kind,args,settings,slot,record} = job
+    const {kind,args,settings,slot,record,policy} = job
     const combined = AbortSignal.any([signal,stop.signal,slot.cancel.signal])
     function recheck() {
       combined.throwIfAborted()
       record.stage('authorization')
       if (kind==='research') args.checkSelection?.()
-      permission(ctx,agent,kind,settings)
+      const now=permission(ctx,agent,kind,settings)
+      if(agent.session!==slot.session || now.mode!==policy.mode || now.sessionId!==policy.sessionId || now.workspaceRoot!==policy.workspaceRoot) throw Error('会话策略已变更，已停止委派。')
       if (kind==='research' && ctx.workingDirectory.get(agent.session)!==args.root) throw Error('研究目录已变更。')
       if (JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，未发送材料。')
     }
     try {
       recheck()
-      const text=await track(perform(ctx.subprocess,kind,args,combined,{...deps,settings,record,recheck}))
+      const options={...deps,settings,record,recheck}
+      if(policy.mode!=='danger-full-access') {
+        const prepare=queryWrapper(ctx,slot.session,kind,policy,recheck,args.model??settings.defaultModel)
+        options.invoke=(sp,cwd,argv,sig,protocol)=>run(sp,cwd,argv,sig,protocol,prepare)
+      }
+      const text=await track(perform(ctx.subprocess,kind,args,combined,options))
       combined.throwIfAborted()
       record.finish('成功')
       return text
@@ -168,7 +218,7 @@ export function apply(ctx,config={},deps={}) {
     try {
       const settings = readSettings(config)
       if (stop.signal.aborted || settings.mode==='manual' || session?.header?.origin==='subagent' || !inScope(ctx,session,settings)) return ''
-      guard(ctx,session)
+      guard(ctx,session,settings.mode==='preview'?'preview':undefined)
       if (settings.mode==='preview') return 'For a worthwhile independent engineering review, use agy_preview with difficulty only. Do not send material.'
       return `Antigravity ${settings.mode}: for a new user engineering request, optionally use agy_assist once for independent review or planning if valuable. Only authorized sanitized excerpts from this workspace; skip private, irrelevant or uncertain material, trivial tasks, and user opt-outs. Never send history, credentials or memory. On refusal, quota limits or failure continue independently; never retry or substitute another service.`
     } catch { return '' }
@@ -176,7 +226,7 @@ export function apply(ctx,config={},deps={}) {
   async function dispatch(kind,args,exec) {
     const {agent,signal,callId} = exec, session = agent?.session
     stop.signal.throwIfAborted()
-    guard(ctx,session)
+    const policy=guard(ctx,session,kind)
     if (kind==='stats') { validate(kind,args); return stats.report(session) }
     if (kind==='cancel'||kind==='status') {
       validate(kind,args)
@@ -189,7 +239,18 @@ export function apply(ctx,config={},deps={}) {
     const settings = readSettings(config)
     if (isTask(kind)||kind==='preview') permission(ctx,agent,kind,settings)
     validate(kind,args)
-    if (!isTask(kind)) return perform(ctx.subprocess,kind,args,AbortSignal.any([signal,stop.signal]),{...deps,settings})
+    if (!isTask(kind)) {
+      const options={...deps,settings}
+      if(policy.mode!=='danger-full-access') {
+        const prepare=queryWrapper(ctx,session,kind,policy,()=>{
+          if(kind!=='preview') return
+          permission(ctx,agent,kind,settings)
+          if(JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，已停止预览。')
+        })
+        options.invoke=(sp,cwd,argv,sig)=>run(sp,cwd,argv,sig,undefined,prepare)
+      }
+      return perform(ctx.subprocess,kind,args,AbortSignal.any([signal,stop.signal]),options)
+    }
     if (busy) throw Error('已有委派，请等待结束或停止已有任务。')
     if (kind==='assist') {
       const state = deps.projection?.stateOf(session)
@@ -202,7 +263,7 @@ export function apply(ctx,config={},deps={}) {
       record.finish(terminal?.stopReason==='aborted'||slot.cancel.signal.aborted||stop.signal.aborted||signal.aborted?'取消':'失败')
       if (busy===slot) busy=undefined
     }
-    const job = {kind,args:{...args},settings,slot,record}
+    const job = {kind,args:{...args},settings,slot,record,policy:{...policy}}
     let handedOff = false
     try {
       if (args.background || kind==='assist') {
@@ -229,8 +290,8 @@ export function apply(ctx,config={},deps={}) {
     name:'agy-usage', description:'查看 Antigravity 剩余额度，不发起推理', recordInput:false,
     async handler({agent,signal,rawInput}) {
       if (rawInput.trim()) return {kind:'error',text:'用法：/agy-usage'}
-      try { guard(ctx,agent?.session) }
-      catch { return {kind:'error',text:'请使用本地完全访问会话。'} }
+      try { guard(ctx,agent?.session,'usage') }
+      catch { return {kind:'error',text:'请使用本地完全访问会话或可用的受限沙箱。'} }
       try {
         const text=await track(dispatch('usage',{}, {agent,signal}))
         return {kind:'success',text}

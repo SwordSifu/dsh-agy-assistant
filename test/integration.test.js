@@ -19,7 +19,8 @@ function fixture(t, mode='balanced') {
   const ctx = {
     effect(fn){state.dispose=fn()}, tools:{register(tool){tools[tool.name]=tool}},
     systemPrompt:{section(section){state.prompt=()=>section.text({session:agent.session})}},
-    sandboxPolicy:{resolve:()=>({mode:'danger-full-access'})},workingDirectory:{host:()=>state.remote,get:()=>state.cwd},
+    get:key=>key==='sandbox'?state.sandbox:undefined,
+    sandboxPolicy:{resolve:()=>state.policy??{mode:'danger-full-access'}},workingDirectory:{host:()=>state.remote,get:()=>state.cwd},
     subagents:{
       registerProvider(p){state.provider=p;return ()=>{state.provider=null}},
       async startActivation(spec){
@@ -47,6 +48,48 @@ function fixture(t, mode='balanced') {
   t.after(()=>state.dispose())
   return Object.assign(state,{invoke,start,agent,log,tools})
 }
+
+test('restricted preview keeps workspace, parent and mode checks without enabling delegation',async t=>{
+  const f=fixture(t,'preview')
+  f.agent.session.id='fixture'
+  f.sandbox={}
+  for(const mode of ['read-only','workspace-write']) {
+    f.policy={mode,sessionId:'fixture',workspaceRoot:workspace}
+    assert.match(f.prompt(),/agy_preview/)
+    f.cwd=workspace+'\\child'
+    assert.equal(f.prompt(),'')
+    await assert.rejects(f.invoke('preview',{difficulty:2}),/工作区/)
+    f.cwd=workspace
+    f.agent.session.header.origin='subagent'
+    await assert.rejects(f.invoke('preview',{difficulty:2}),/主会话/)
+    delete f.agent.session.header.origin
+    f.settings.mode='balanced'
+    assert.equal(f.prompt(),'')
+    await assert.rejects(f.invoke('assist',sample),/会话策略/)
+    f.settings.mode='manual'
+    await assert.rejects(f.invoke('preview',{difficulty:2}),/工作区/)
+    f.settings.mode='preview'
+  }
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.runs,[])
+})
+
+test('workspace-write manual does not imply read-only inference, remote access or subagent authority',async t=>{
+  const f=fixture(t,'manual')
+  f.agent.session.id='fixture'
+  f.sandbox={}
+  f.policy={mode:'read-only',sessionId:'fixture',workspaceRoot:workspace}
+  for(const kind of ['review','delegate']) {
+    await assert.rejects(f.invoke(kind,{material:'dummy'}),/会话策略/)
+    f.policy.mode='workspace-write'
+    f.remote='remote';await assert.rejects(f.invoke(kind,{material:'dummy'}),/远程/);f.remote=undefined
+    f.agent.options.subagentDepth=1
+    await assert.rejects(f.invoke(kind,{material:'dummy'}),/主会话/)
+    f.agent.options.subagentDepth=0
+    await assert.rejects(f.invoke(kind,{material:'password=synthetic'}),/脱敏/)
+    f.policy.mode='read-only'
+  }
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.runs,[])
+})
 
 test('CLI print and process deadlines cover the same difficulty; manual stays bounded',async t=>{
   const f=fixture(t)

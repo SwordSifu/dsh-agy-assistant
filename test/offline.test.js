@@ -87,6 +87,27 @@ test('stop on tool attempt or extra turns',()=>{
   const q=turn(model,cwd,'demo');q.line(JSON.stringify(init),()=>{})
   q.line(JSON.stringify({event:'result',result:{response:'bad',status:'SUCCESS',num_turns:2}}));assert.throws(()=>q.result())
 })
+test('confined sessions only manage local in-memory state; unknown policy fails closed',async()=>{
+  const tools={};let off,mode,remote,launches=0
+  const ctx={tools:{register(t){tools[t.name]=t}},effect(fn){off=fn()},sandboxPolicy:{resolve:()=>({mode})},
+    workingDirectory:{host:()=>remote},subprocess:{spawn(){launches++}}}
+  apply(ctx)
+  const exec={agent:{session:{}},signal:new AbortController().signal}
+  try {
+    for(mode of ['workspace-write','read-only']) {
+      assert.match(await tools.agy_stats.execute({},exec),/暂无/)
+      for(const name of ['agy_cancel','agy_status']) assert.match(await tools[name].execute({},exec),/没有运行/)
+      for(const name of ['agy_review','agy_delegate','agy_assist','agy_preview','agy_usage','agy_models'])
+        await assert.rejects(tools[name].execute({},exec),/会话策略/)
+      await assert.rejects(tools.agy_stats.execute({session:'other'},exec),/参数/)
+      remote='ssh';await assert.rejects(tools.agy_stats.execute({},exec),/远程/);remote=undefined
+    }
+    ctx.workingDirectory=undefined
+    await assert.rejects(tools.agy_status.execute({},exec),/本地会话/)
+    for(mode of ['unknown',undefined]) await assert.rejects(tools.agy_cancel.execute({},exec),/会话策略/)
+    assert.equal(launches,0)
+  } finally { await off() }
+})
 test('session guard, no agent, subagent, invalid args, stop and unload never spawn',async()=>{
   const tools={};let off, mode='read-only', count=0
   apply({tools:{register(t){tools[t.name]=t}},effect(fn){off=fn()},sandboxPolicy:{resolve(){return {mode}}},subprocess:{spawn(){count++}}})

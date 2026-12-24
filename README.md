@@ -1,6 +1,14 @@
-# Antigravity 工程助手 · 0.7.0
+# Antigravity 工程助手 · 0.7.1
 
-为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案与只读研究助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.7.0/ROADMAP.md)。
+为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案与只读研究助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.7.1/ROADMAP.md)。
+
+本地「工作区内修改」和「只读」会话可用 `agy_status`、`agy_stats`、`agy_cancel` 管理本会话任务。切换权限不代表已启动的进程被重新隔离，也不能撤回已发送的材料。
+
+在 Windows Desktop 内置 ACL 沙箱可用时，两种受限模式还可用 `agy_models`、`agy_usage` 和 `/agy-usage`。它们在空临时目录按只读策略运行固定查询，可能联网使用官方登录状态，不发送项目材料、不推理。Windows ACL 仅部分限制写入，不隔离读取或保证硬链接安全。沙箱不可用时停止，不回退到无约束进程。自动委派和快照研究仍需完全访问。
+
+受限选型预览：选择「只预览」或自动模式并配置准确的工作区目录，在该目录的本地主会话调用 `agy_preview`，只传 `difficulty`（1–5）。按顺序各查一次目录和额度；预览不是推理授权。受限会话不会自动委派。
+
+「工作区内修改」还支持手动推理：将插件设为「仅手动」，在本地主会话明确要求 `agy_review` 或 `agy_delegate` 处理已授权、脱敏的内联材料。查询和推理进程均使用 DSH 只读策略。材料会发送给 Google 并消耗套餐；无逐次授权弹窗。「只读」会话不开放推理。
 
 在 Desktop 的 Git Bash 里，从本开发目录运行 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/research-runtime.mjs`。它加载完整插件和真实 DSH 命令、工具与子代理服务，使用合成父会话及内存模拟进程，不启动 agy 或调用 Google。仍要求本机 CLI 摘要和个人设置通过正式预检。覆盖正常引文、伪造引文拒绝、前后台取消、单槽、卸载与重载；不代表真实模型或在线 GUI 已验收。
 
@@ -35,9 +43,9 @@
 
 ## 从 GitHub 安装
 
-1. 适用于 Windows x64 的 DSH Desktop（实测 `0.3.0-rc.4`），不支持普通 `dsh web`。仅在本地完全访问的标准会话中使用。先确认官方 Antigravity CLI 已登录，`agy models` 和 `agy usage --json` 正常。
+1. 适用于 Windows x64 的 DSH Desktop（受限模式实测 `0.3.0-rc.5`），不支持普通 `dsh web`。使用本地标准会话。先确认官方 Antigravity CLI 已登录，`agy models` 和 `agy usage --json` 正常。
 2. 本版只接受 `%LOCALAPPDATA%\agy\bin\agy.exe` 的已验证 **1.5.32** 构建。摘要不同或自定义配置不受支持时会拒绝调用；不要绕过检查或为此降级 CLI。
-3. 下载 [v0.7.0 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.7.0/local-dsh-agy-assistant-0.7.0.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.7.0.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
+3. 下载 [v0.7.1 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.7.1/local-dsh-agy-assistant-0.7.1.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.7.1.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
 4. 先在标准会话中查询 `agy_models` 和 `agy_usage`。本版默认 Helium High。2026-12-19 已在临时工作区实测该模型的单轮代码审查；独立权限测试中，读取父目录标记、写入测试文件和执行回显命令均被 CLI 明确拒绝。仅覆盖该构建与上述操作。
 
 ## CLI 更新与诊断
@@ -48,7 +56,7 @@
 
 ## 查看套餐剩余
 
-打开本地完全访问会话后，进入「插件 → Antigravity 工程助手 → 配置」。顶部自动查询一次，亦可点「刷新额度」或在聊天框输入 `/agy-usage`。两种方式复用 agy_usage 的只读查询，不发送对话、不发起推理、不轮询。缺失的窗口显示未知，不当作零。刷新不会保存或重置设置草稿。
+打开本地会话后，进入「插件 → Antigravity 工程助手 → 配置」。顶部自动查询一次，亦可点「刷新额度」或在聊天框输入 `/agy-usage`。两种方式复用 agy_usage 的只读查询，不发送对话、不发起推理、不轮询。缺失的窗口显示未知，不当作零。刷新不会保存或重置设置草稿。
 
 ## 建议先只预览
 
@@ -100,7 +108,7 @@ CLI 等待回答的上限：手动及自动 L1–2 为 75 秒，L3 为 180 秒�
 
 ## 权限与限制
 
-- 只在 DSH 已处于完全访问的会话调用。每次在全新临时空目录运行。材料走 stdin，禁用斜杠命令，固定 plan 与 request-review，设置拒绝读写文件、终端、MCP 和 URL 操作；若任务流出现工具调用则中止。不会主动把项目交给 CLI，也不提供直接写入项目的模式。
+- 本地状态、统计和取消不启动 CLI。推理每次在全新临时空目录运行。材料走 stdin，禁用斜杠命令，固定 plan 与 request-review，设置拒绝读写文件、终端、MCP 和 URL 操作；若任务流出现工具调用则中止。不会主动把项目交给 CLI，也不提供直接写入项目的模式。
 - 这是应用层防护，不是 OS 隔离。CLI 仍以当前 Windows 用户运行；工具事件可能晚于动作发生。不能保证发现所有插件或自定义指令。不要为通过检测而删除已有配置。
 - 启动前和任务握手时检查 CLI 配置。个人设置仅兼容空对象、明暗主题、简单模型显示名，以及空信任列表或仅含当前用户主目录的列表。其他键、重复键、超过 16 KiB、无效内容、已检查位置的非空 Hooks 或 MCP 配置均拒绝。委派显式指定模型，单次设置传空信任列表并保留 deny、plan、禁用超额消费；不改个人设置。无材料握手只验证模型、工作目录与权限模式，不能证明信任列表合并语义或实际工具拒绝行为。
 - 每次委派前核验目标配额组。任一窗口未知或剩余 ≤10% 即拒绝；传入单次 `useG1Credits:false`。官方计量可能延迟，不保证零额外费用，也不保证一次任务不会越过阈值。套餐权益以官方账户为准。

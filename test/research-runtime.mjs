@@ -61,7 +61,8 @@ function spawn({argv,cwd,signal}) {
 async function exercise(root) {
   ctx.provide('agents',{get:id=>id===parent.id?parent:undefined})
   ctx.provide('workingDirectory',{get:()=>root,host:()=>undefined,ensure:async()=>root})
-  ctx.provide('sandboxPolicy',{resolve:()=>({mode:'danger-full-access'})})
+  let policy='danger-full-access'
+  ctx.provide('sandboxPolicy',{resolve:()=>({mode:policy})})
   ctx.provide('settings',{configure:()=>()=>{}})
   ctx.provide('sessionProjections',{register(def){
     let state=def.init(parent.session.header,0), cursor=0
@@ -160,8 +161,16 @@ async function exercise(root) {
   await start('hold')
   assert.match(await tool('agy_status'),/快照研究/)
   assert.equal((await cmd(await preview())).kind,'error')
+  policy='workspace-write'
+  const other={agent:{session:{}},signal}
+  for(const name of ['agy_status','agy_cancel']) assert.match(await ctx.tools.get(name).execute({},other),/没有运行/)
+  assert.match(await ctx.tools.get('agy_stats').execute({},other),/暂无/)
+  assert.match(await tool('agy_status'),/快照研究/)
+  await assert.rejects(tool('agy_usage'),/会话策略/)
   assert.match(await tool('agy_cancel'),/已请求取消/)
   await delivered('aborted')
+  assert.match(await tool('agy_stats'),/取消/)
+  policy='danger-full-access'
   ready=Promise.withResolvers()
   const foreground=tool('agy_review',{material:'dummy'})
   await timeout(ready.promise); await tool('agy_cancel'); await assert.rejects(foreground)
