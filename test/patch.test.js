@@ -6,16 +6,21 @@ import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { preparePatch, patchSchema, prepareBatch, batchSchema } from '../patch.js'
+import { matrix } from './patch-matrix.mjs'
 
 const hash=text=>createHash('sha256').update(text).digest('hex')
 const edit=(start,before,after)=>({start,before,after})
-async function fixture(t,text='alpha\nbeta\n') {
+async function tempRoot(t) {
   const parent=await realpath(tmpdir()), root=await mkdtemp(join(parent,'agy-edit-'))
   t.after(async()=>{
     assert.equal(dirname(await realpath(root)),parent)
     assert.ok(root.startsWith(join(parent,'agy-edit-')))
     await rm(root,{recursive:true})
   })
+  return root
+}
+async function fixture(t,text='alpha\nbeta\n') {
+  const root=await tempRoot(t)
   const dir=join(root,'src'), name='src/demo.js', file=join(root,name)
   await mkdir(dir); await writeFile(file,text)
   const control=new AbortController(),spec={question:'Fix @boundary',files:[name]}
@@ -82,6 +87,44 @@ function gitApply(cwd,input) {
   for(const key of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE']) delete opts.env[key]
   return (...args)=>execFileSync('git',['-c','core.autocrlf=false','-c','core.whitespace=cr-at-eol','apply',...args,'-'],opts)
 }
+
+for(const {name,inputs,changes,expected} of matrix()) test(`batch Git round trip: ${name}`,async t=>{
+  const root=await tempRoot(t), copy=await tempRoot(t)
+  const files=Object.keys(inputs), targets=Object.keys(expected),create=targets.slice(files.length)
+  assert.deepEqual(targets.slice(0,files.length),files)
+  for(const dir of [root,copy]) {
+    for(const path of targets)await mkdir(dirname(join(dir,path)),{recursive:true})
+    for(const path of files)await writeFile(join(dir,path),inputs[path],{flag:'wx'})
+  }
+  const checkTree=async(dir,want)=>{
+    for(const path of targets) {
+      const data=readFile(join(dir,path))
+      if(Object.hasOwn(want,path))assert.deepEqual(await data,Buffer.from(want[path]),path)
+      else await assert.rejects(data,{code:'ENOENT'})
+    }
+  }
+  const prepare=()=>prepareBatch(root,{question:name,files,create},t.signal)
+  const batch=await prepare()
+  await batch.recheck()
+  const result=await batch.candidate({baseline:batch.baseline,changes:changes.toReversed()})
+  assert.equal(result.patchDigest,hash(result.patch))
+  assert.deepEqual(result.changes.map(c=>c.id),changes.map(c=>c.id))
+  for(const c of result.changes) {
+    assert.equal(c.name,targets[c.id-1]);assert.equal(c.updated,hash(expected[c.name]))
+    assert.equal(c.original,c.create?null:hash(inputs[c.name]))
+  }
+  const apply=gitApply(copy,result.patch)
+  apply('--check');apply();await checkTree(copy,expected)
+  apply('--reverse','--check');apply('--reverse');await checkTree(copy,inputs)
+  if(targets.length===8) {
+    assert.equal(changes.flatMap(c=>c.edits).length,16)
+    const overflow=structuredClone(changes)
+    overflow[0].edits.splice(1,0,edit(2,['export const b1 = 2;'],['export const b1 = 20;']))
+    const again=await prepare()
+    await assert.rejects(again.candidate({baseline:again.baseline,changes:overflow}))
+  }
+  await checkTree(root,inputs)
+})
 
 async function batch(t) {
   const f=await fixture(t)

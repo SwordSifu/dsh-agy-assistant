@@ -13,7 +13,8 @@
 - [x] 0.8.0-dev.3（2026-12-24，2308973 + 本地 dev.1/2）：`/agy-patch` 仅手动、本地完全访问主会话，独立 5 分钟一次码。预览、确认与后台接纳绑定文件身份及内容；握手提交前、结果交付前复核。JSON 候选含说明限 12000 UTF-8 字节，超限不交付，不自动应用。
 - 验证：`node --test test/*.test.js` 与 Desktop Electron `--test --test-isolation=none` 各 103/103；`test/research-runtime.mjs` 无参数实测真实 DSH 后台和模拟进程，含长补丁回传重算摘要、超限拒绝、取消与卸载，合计 30 个模拟进程清理通过。`research-host`、`provider-host`、`workspace-host` 回归通过。开发包预检 19 文件。未部署或实发。
 - [x] 0.8.0-rc.1（2026-12-24，基线 2308973 + dev.1–3）：复核[官方条款](https://antigravity.google/terms/)。Desktop 下 `test/research-runtime.mjs` 默认离线（33 个模拟进程）；显式 `--live-patch-once` 会向 Google 实发虚构项目并消耗套餐，须单独授权。Helium High 一次成功，29.3 秒，CLI 报告 13569 tokens。父会话摘要、比较符修改、新增测试文件均与预期一致，Git 临时副本应用、26/27/28 断言、逆向还原和原件未改均通过。非复杂项目或其他模型保证。
-- [ ] 正式版前：扩大离线多文件回归并复核安装包兼容性。动态读取仍未过关：本机 Windows ACL 两种受限进程均能读取根外公开标记，不开放 CLI 直接编辑副本。
+- [x] 正式版前回归（rc.3 基线）：Node 与 Desktop 各 126/126（含本机签名）。多文件 Git 副本实测 8 目标/16 操作、拒绝第 17 操作、跨文件符号改名、中文新增、换行与末尾状态、未改目标和逆向还原。Neon Medium 提供虚构测试数据代码，宿主独立核验。`bash test/package-check.sh` 离线重打包并解包，24 文件，Desktop 入口、模拟客户端注册、27 项检查和 33 个模拟后台进程清理通过；非在线 GUI 或新模型能力验收。
+- [ ] 0.9 前置：验证宿主固定测试配方的隔离能力，未过关不执行候选代码。动态读取仍未过关：本机 Windows ACL 两种受限进程均能读取根外公开标记，不开放 CLI 直接编辑副本。
 
 - [x] 0.7.2：以 0.7.1（e7e0e16）为基线，单查预算改为 60 秒，按固定类别提示错误。工作区自动委派需独立授权；保持只读进程、逐轮限制和单次提交。Desktop rc.5 下以 `ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/workspace-host.mjs` 检验真实 DSH 后台回传及 Windows ACL，使用合成会话与离线 CLI 替身，不代表真实模型推理或在线 GUI 验收。
 
