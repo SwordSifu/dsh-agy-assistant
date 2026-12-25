@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import * as plugin from '@local/dsh-agy-assistant'
 import { defaults } from '../router.js'
-import { run, scratch, streamArgs, checkCustomizations } from '../cli.js'
+import { run, scratch, streamArgs, checkCustomizations, identifyBinary } from '../cli.js'
+import builds from '../builds.json' with {type:'json'}
 import { defaultModel } from '../policy.js'
 
 export async function verify(ctx, req, mode, signal) {
-  assert(['host','smoke','blocked'].includes(mode))
+  assert(['host','smoke','blocked','--live-compat-two'].includes(mode))
   await ctx.plugin(req('@deepseek-ai/dsh-system-prompt').default)
   await ctx.plugin(req('@deepseek-ai/dsh-tools').default)
   await ctx.plugin(req('@deepseek-ai/dsh-commands').default)
@@ -27,9 +28,29 @@ export async function verify(ctx, req, mode, signal) {
   const agent = { session:{id:'synthetic',append(){}}, options:{subagentDepth:0} }
   const command = async (line='/agy-usage') => (await ctx.commands.execute(agent,line,[],signal))?.result
   assert.equal((await command()).kind,'error')
+  assert.equal((await command('/agy-compat')).kind,'error')
   const invoke = (name, args={}) => ctx.tools.get(name).execute(args,{agent,signal})
   await assert.rejects(invoke('agy_usage'),/会话策略/)
   policy = 'danger-full-access'
+  // Only in a dedicated test process: REMOVE trust for the pinned build, never add any.
+  if(mode==='--live-compat-two') {
+    const pinned=await identifyBinary(signal)
+    assert.equal(pinned.version,'1.6.4')
+    const index=builds.findIndex(b=>b.sha256===pinned.sha256)
+    assert.ok(index>=0);builds.splice(index,1)
+    assert.equal((await identifyBinary(signal)).version,undefined)
+    for(const transition of ['basic → delegate','delegate → full']) {
+      const preview=await command('/agy-compat')
+      assert.ok(preview.kind==='success' && preview.text.includes(pinned.sha256) && preview.text.includes(transition))
+      const confirmation=preview.text.match(/\/agy-compat send [0-9a-f]{16}/)?.[0]
+      assert.ok(confirmation)
+      const result=await command(confirmation)
+      console.log(transition,result.kind,await invoke('agy_stats'))
+      assert.ok(result.kind==='success' && result.text.includes(transition+' 验证通过'))
+    }
+    assert.ok((await command('/agy-compat')).text.includes(' · full'))
+    await fiber.dispose();return
+  }
   assert.match(await invoke('agy_stats'),/暂无/)
   await assert.rejects(invoke('agy_delegate',{material:'test',cwd:'C:\\'}),/参数/)
   await assert.rejects(invoke('agy_review',{material:'password=synthetic'}),/脱敏/)
@@ -48,6 +69,9 @@ export async function verify(ctx, req, mode, signal) {
     console.log('Blocked environment only: refused usage and preview; local stats, unload and reload OK')
     return
   }
+  const status=await command('/agy-compat')
+  assert.equal(status.kind,'success');assert.match(status.text,/ · verified/)
+  console.log('verified build via /agy-compat')
   console.log('quota', await invoke('agy_usage'))
   assert.equal((await command('/agy-usage unexpected')).kind,'error')
   const panel=await command()

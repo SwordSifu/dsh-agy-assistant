@@ -19,7 +19,7 @@ export function createStatistics() {
   const sessions = new WeakMap()
   function begin(session, kind, automatic, difficulty) {
     const started = performance.now()
-    const item = {type:`${automatic?'自动':'手动'}${kind==='patch'?'候选补丁':kind==='selection'?'清单选读':kind==='research'?'快照研究':kind==='review'?'审查':'方案'}`, stage:'admission',
+    const item = {type:`${automatic?'自动':'手动'}${kind==='compat'?'兼容验证':kind==='patch'?'候选补丁':kind==='selection'?'清单选读':kind==='research'?'快照研究':kind==='review'?'审查':'方案'}`, stage:'admission',
       level:automatic?difficulty:undefined, submitted:false, model:null, tokens:null}
     let finished = false
     const submission=()=>item.submitted?'已交给本地 CLI，服务端消耗未知':item.stage==='submit'?'提交状态未知':'未提交材料'

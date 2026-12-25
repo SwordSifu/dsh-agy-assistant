@@ -4,5 +4,11 @@
     "arch": "x64",
     "version": "1.5.32",
     "sha256": "bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a"
+  },
+  {
+    "platform": "win32",
+    "arch": "x64",
+    "version": "1.6.4",
+    "sha256": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018"
   }
 ]

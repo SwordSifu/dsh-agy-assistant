@@ -7,6 +7,8 @@ import { createStatistics } from './statistics.js'
 import { QuotaStop } from './router.js'
 import { researchCommand, evidenceSchema, reportEvidence, selectionSchema, selectedFiles } from './research.js'
 import { patchCommand, prepareBatch, batchSchema } from './patch.js'
+import { compatibility } from './compat.js'
+import { compatCommand } from './compat-command.js'
 
 export const name = 'agy-assistant'
 export const inject = ['tools','subprocess','sandboxPolicy','subagents','systemPrompt','sessionProjections','workingDirectory']
@@ -210,6 +212,7 @@ export async function perform(sp,kind,args,signal,{invoke=run,preflight=checkCus
 
 export function apply(ctx,config={},deps={}) {
   const stats = createStatistics()
+  const builds=compatibility(ctx.subprocess)
   const stop = new AbortController(), active = new Set(), used = new WeakMap()
   let busy
   function track(work) {
@@ -236,12 +239,12 @@ export function apply(ctx,config={},deps={}) {
     try {
       record.stage('authorization')
       recheck()
-      const options={...deps,settings,record,recheck}
+      const options={invoke:builds.invoker(undefined,recheck),...deps,settings,record,recheck}
       if(policy.mode!=='danger-full-access') {
         let selected
         options.onRoute=model=>{selected=model}
         const prepare=queryWrapper(ctx,slot.session,kind,policy,recheck,()=>selected,args.difficulty)
-        options.invoke=(sp,cwd,argv,sig,protocol)=>run(sp,cwd,argv,sig,protocol,prepare)
+        options.invoke=builds.invoker(prepare,recheck)
       }
       const text=await track(perform(ctx.subprocess,kind,args,combined,options))
       combined.throwIfAborted()
@@ -258,6 +261,7 @@ export function apply(ctx,config={},deps={}) {
   const backend = ctx.subagents && registerProvider(ctx,execute)
   ctx.effect(()=>async()=>{
     stop.abort()
+    builds.reset()
     try { await backend?.dispose() } finally { await Promise.allSettled([...active]) }
   })
   ctx.systemPrompt?.section({name:'local-agy-assistant',order:825,interpolate:false,text:({session})=>{
@@ -287,14 +291,17 @@ export function apply(ctx,config={},deps={}) {
     if (isTask(kind)||kind==='preview') permission(ctx,agent,kind,settings)
     validate(kind,args)
     if (!isTask(kind)) {
-      const options={...deps,settings}
-      if(policy.mode!=='danger-full-access') {
-        const prepare=queryWrapper(ctx,session,kind,policy,()=>{
-          if(kind!=='preview') return
+      const checkQuery=()=>{
+        if(agent.session!==session || guard(ctx,session,kind).mode!==policy.mode) throw Error('查询授权已变更。')
+        if(kind==='preview') {
           permission(ctx,agent,kind,settings)
           if(JSON.stringify(settings)!==JSON.stringify(readSettings(config))) throw Error('设置已变更，已停止预览。')
-        })
-        options.invoke=(sp,cwd,argv,sig)=>run(sp,cwd,argv,sig,undefined,prepare)
+        }
+      }
+      const options={invoke:builds.invoker(undefined,checkQuery),...deps,settings}
+      if(policy.mode!=='danger-full-access') {
+        const prepare=queryWrapper(ctx,session,kind,policy,checkQuery)
+        options.invoke=builds.invoker(prepare,checkQuery)
       }
       return perform(ctx.subprocess,kind,args,AbortSignal.any([signal,stop.signal]),options)
     }
@@ -332,7 +339,34 @@ export function apply(ctx,config={},deps={}) {
     }
     const research=researchCommand(authorize,(input,{root},agent,signal,checkSelection)=>dispatch('research',{input,root,background:!input.selection,checkSelection},{agent,signal}))
     const patch=patchCommand(authorize,(args,agent,signal)=>dispatch('patch',{...args,background:true},{agent,signal}))
-    for(const command of [research,patch]) child.commands.register({...command,handler:invocation=>track(command.handler({...invocation,
+    function compatScope(agent) {
+      stop.signal.throwIfAborted()
+      const session=agent.session
+      if(typeof ctx.workingDirectory?.host!=='function' || guard(ctx,session,'compat').mode!=='danger-full-access' ||
+          agent.options?.subagentDepth>0 || session.header?.delegationDepth>0 || session.header?.origin==='subagent') throw Error('仅限本地主会话。')
+      return {root:ctx.workingDirectory.get(session),settings:readSettings(config)}
+    }
+    const compat=compatCommand(compatScope,(agent,signal)=>{
+      const scope=JSON.stringify(compatScope(agent)),session=agent.session
+      return builds.inspect(signal,()=>{
+        if(agent.session!==session || scope!==JSON.stringify(compatScope(agent))) throw Error('授权变化。')
+      })
+    },async(agent,signal,info,level,recheck)=>{
+      recheck()
+      const {settings}=compatScope(agent)
+      if(busy || settings.mode==='preview' || !settings.allowed.split(',').includes(defaults.defaultModel)) throw Error('不可验证。')
+      const record=stats.begin(agent.session,'compat',false)
+      const slot=busy={session:agent.session,cancel:new AbortController(),record}
+      const combined=AbortSignal.any([signal,stop.signal,slot.cancel.signal])
+      try {
+        record.stage('preflight')
+        await builds.promote(combined,info,level,recheck,settings,record)
+        record.finish('成功')
+      } catch(error) {
+        record.finish(combined.aborted?'取消':'失败');throw error
+      } finally {if(busy===slot)busy=undefined}
+    })
+    for(const command of [research,patch,compat]) child.commands.register({...command,handler:invocation=>track(command.handler({...invocation,
       signal:AbortSignal.any([invocation.signal,stop.signal])}))})
   })
   // The settings page uses the same local-session guard, preflight and cleanup as agy_usage.

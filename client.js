@@ -22,6 +22,7 @@ window.__ModuleLoader__.load({
       queryTimeout:'查询超时。请检查网络或代理后再刷新。', queryLogin:'请在官方 agy CLI 重新登录。',
       queryDenied:'查询被拒绝。请检查会话权限、沙箱和账号访问权限。', queryNetwork:'连接失败。请检查网络、代理和证书。',
       queryFailed:'查询失败。请检查官方 CLI 版本和本地配置。',
+      queryBuild:'请在本地完全访问主会话运行 /agy-compat 核验 CLI 构建。',
       workspaceAuto:'也允许在「工作区内修改」模式自动委派',
       sandboxHint:'将脱敏片段发送给 Google 并消耗额度。Windows ACL 仅部分限制写入，不隔离读取。只读会话不发起推理。',
       fullOnly:'自动委派仅限完全访问。', bothModes:'自动委派已覆盖完全访问和工作区内修改。',
@@ -52,6 +53,7 @@ window.__ModuleLoader__.load({
       queryTimeout:'Query timed out. Check your network or proxy before refreshing.', queryLogin:'Sign in again using the official agy CLI.',
       queryDenied:'Query denied. Check the session policy, sandbox and account permissions.', queryNetwork:'Connection failed. Check network, proxy and certificates.',
       queryFailed:'Query failed. Check the official CLI build and local configuration.',
+      queryBuild:'Run /agy-compat in a local full-access main session to check this CLI build.',
       workspaceAuto:'Also allow automatic delegation in workspace-write sessions',
       sandboxHint:'Sends sanitized snippets to Google and uses quota. Windows ACL partially limits writes but does not isolate reads. Read-only sessions never run inference.',
       fullOnly:'Automatic delegation requires full access.', bothModes:'Automatic delegation covers full access and workspace-write.',
@@ -128,7 +130,7 @@ window.__ModuleLoader__.load({
       })
     }
 
-    const errorKeys = ['queryTimeout','queryLogin','queryDenied','queryNetwork','queryFailed','restricted']
+    const errorKeys = ['queryTimeout','queryLogin','queryDenied','queryNetwork','queryFailed','queryBuild','restricted']
     async function queryQuota(remote, id, signal) {
       const response = await remote.commands.execute(id, '/agy-usage', [], signal)
       const result = response.ok && response.value?.result

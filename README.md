@@ -1,6 +1,6 @@
-# Antigravity 工程助手 · 0.8.0-rc.1
+# Antigravity 工程助手 · 0.8.0-rc.3
 
-[候选版安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0-rc.1/local-dsh-agy-assistant-0.8.0-rc.1.tgz) 新增人工命令 `/agy-patch`。按下方安装步骤使用该包；稳定版 0.7.2 不包含该命令。Helium High 已通过一次虚构项目验收（修复比较符、新增边界测试、Git 副本应用及还原），不代表其他模型或真实项目也能通过。
+[下载预发布包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0-rc.3/local-dsh-agy-assistant-0.8.0-rc.3.tgz) · 内置 Windows x64 agy 1.5.32 和 1.6.4 指定构建。CLI 更新后，在本地完全访问主会话输入 `/agy-compat` 检查兼容级别。检查本身不发起推理。参见[CLI 更新与诊断](#cli-更新与诊断)。
 
 ### 预览候选补丁（预发布）
 
@@ -14,7 +14,7 @@
 2. 仅当同意向 Google 发送要求、相对路径和已有文件全文并消耗套餐时，5 分钟内输入 `/agy-patch send 确认码`。确认码一次有效。放弃预览用 `/agy-patch cancel`；已启动的后台任务用 `agy_status` 查看、`agy_cancel` 取消。不能撤回已提交的材料或费用。
 3. 父会话收到未应用的 JSON 候选，包含变更清单、摘要和统一 Diff。补丁及上下文可能进入会话历史。回传含说明最多 12000 UTF-8 字节，超限整批拒绝，不截断、不重发。按不可信数据处理，应用前独立复核原文摘要、目标空缺与代码；不自动写入、运行或合入。
 
-为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案、只读研究和候选补丁助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.8.0-rc.1/ROADMAP.md)。
+为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案、只读研究和候选补丁助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.8.0-rc.3/ROADMAP.md)。
 
 **工作区自动委派默认关闭，升级不会扩大旧授权。** 在「插件 → Antigravity 工程助手 → 配置」选择自动模式（节约、均衡或性能优先），填入本地工作区绝对路径，勾选「也允许在『工作区内修改』模式自动委派」，确认向 Google 外发并保存。当前会话目录和沙箱根目录都必须与授权路径匹配。修改路径或切换到非自动模式时，配置页会取消此勾选。
 
@@ -60,15 +60,25 @@
 ## 从 GitHub 安装
 
 1. 适用于 Windows x64 的 DSH Desktop（受限模式实测 `0.3.0-rc.5`），不支持普通 `dsh web`。使用本地标准会话。先确认官方 Antigravity CLI 已登录，`agy models` 和 `agy usage --json` 正常。
-2. 本版只接受 `%LOCALAPPDATA%\agy\bin\agy.exe` 的已验证 **1.5.32** 构建。摘要不同或自定义配置不受支持时会拒绝调用；不要绕过检查或为此降级 CLI。
-3. 下载 [v0.7.2 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.7.2/local-dsh-agy-assistant-0.7.2.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.7.2.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
+2. 仅使用 `%LOCALAPPDATA%\agy\bin\agy.exe` 的官方 CLI，不支持链接或自定义工具配置。不要编辑摘要清单或为此降级 CLI。
+3. 下载 [rc.3 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0-rc.3/local-dsh-agy-assistant-0.8.0-rc.3.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.8.0-rc.3.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
 4. 先在标准会话中查询 `agy_models` 和 `agy_usage`。本版默认 Helium High。2026-12-19 已在临时工作区实测该模型的单轮代码审查；独立权限测试中，读取父目录标记、写入测试文件和执行回显命令均被 CLI 明确拒绝。仅覆盖该构建与上述操作。
 
 ## CLI 更新与诊断
 
 在插件目录用 PowerShell 运行 `./check-cli.ps1`，只读取文件摘要和 Windows 签名，不启动 CLI、不改变配置。可将诊断结果中的签名状态、发布者和 SHA-256 提交给维护者，请勿附带凭据或聊天记录。签名有效不代表权限规则已验证。
 
-运行时每次启动前按系统、架构及 SHA-256 匹配随包发布的 `builds.json`。当前清单仅含 Windows x64 1.5.32；同版本其他构建不会自动获准。若 CLI 自动更新后未被识别，请等待兼容版，不要自行添加摘要。维护者应在独立测试副本中核验官方来源、签名、版本与摘要，再对候选记录运行离线测试、握手、独立权限探针和真实审查，全部通过后才能随新版发布。没有远程下发白名单或放行未知构建的选项。
+每次启动按平台、架构、文件身份和 SHA-256 检查。精确匹配 `builds.json` 的版本为 `verified`，无需晋级。未收录的构建在本地完全访问会话首次使用时，由固定的系统 Windows PowerShell 检查 Google LLC Authenticode 签名及 x64 格式，再运行版本、模型和额度查询。只接受 1.x 稳定版本号且不低于 1.6.4；校验失败即停止。受限会话不会代为启动未受限的验签进程，请先在完全访问主会话运行 `/agy-compat`。
+
+| 等级 | 在原有权限内可用 | 下一步 |
+|---|---|---|
+| `basic` | 模型、额度和路由预览 | 单独确认一次：在临时目录实测读父标记、写测试文件和执行回显均明确被拒绝，且边界审查正确 |
+| `delegate` | 增加审查、方案和已授权的自动委派 | 再单独确认一次：验收虚构项目的结构化补丁及摘要，不应用或执行返回代码 |
+| `full` 或 `verified` | 再增加快照研究和候选补丁 | 不再请求晋级 |
+
+仅当同意向 Google 发送固定合成材料并消耗一次套餐时，在同一主会话 5 分钟内输入 `/agy-compat send 确认码`。每级使用独立的一次码，需重新检查获取；`/agy-compat cancel` 作废确认，进行中的任务可用 `agy_cancel`。仅使用 Helium High，须在允许列表内；仅预览模式、额度不足或未知时不发起验证。失败不自动重试，已发生的消耗无法撤回。
+
+动态等级在同一插件实例的会话间共享，保存在内存中，首次核验后最多 24 小时；重载、文件变更或到期需重新核验。未授权的工作区不会因此获得授权。签名、查询和三项工具探针都不能证明任意未来版本安全，也不代表 Windows ACL 隔离读取；本地同权限进程恶意替换程序不在防护保证内。
 
 ## 查看套餐剩余
 

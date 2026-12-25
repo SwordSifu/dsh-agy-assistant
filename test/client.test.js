@@ -40,7 +40,7 @@ test('quota panel reads only four bounded values through the human command', asy
 })
 
 test('quota errors expose only fixed diagnostic keys',async()=>{
-  for(const key of ['queryLogin','queryNetwork','queryDenied','queryTimeout','queryFailed','unknown']) {
+  for(const key of ['queryLogin','queryNetwork','queryDenied','queryTimeout','queryFailed','queryBuild','unknown']) {
     const remote={commands:{execute:()=>({ok:true,value:{result:{kind:'error',text:`[${key}] private`}}})}}
     await assert.rejects(plugin.editor.queryQuota(remote,'local'),{message:key==='unknown'?'quotaError':key})
   }

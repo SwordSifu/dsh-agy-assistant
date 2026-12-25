@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { scratch, run, streamArgs, turn, checkCustomizations } from '../cli.js'
 import { defaultModel, catalog, checkQuota, usage, report } from '../policy.js'
-import { denialProbe } from './evidence.js'
+import { denialProbe } from '../evidence.js'
 const req = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const { Context } = req('@deepseek-ai/cordis')
 const ctx = new Context()

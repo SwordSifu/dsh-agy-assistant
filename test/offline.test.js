@@ -4,7 +4,7 @@ import { access, readdir } from 'node:fs/promises'
 import { scratch, settings, streamArgs, turn } from '../cli.js'
 import { buildTask, catalog, checkQuota, defaultModel as model, usage } from '../policy.js'
 import { apply, perform } from '../index.js'
-import { denialProbe, verifyDenials } from './evidence.js'
+import { denialProbe, verifyDenials } from '../evidence.js'
 
 const cwd = process.cwd()
 const init = {event:'init',init:{model,permission_mode:'request-review',cwd}}

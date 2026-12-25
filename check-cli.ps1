@@ -12,5 +12,5 @@ $publisher = $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
 Write-Output "SHA256: $after"
 Write-Output "Authenticode: $($signature.Status); publisher: $publisher"
 if ($signature.Status -ne 'Valid' -or $publisher -cne 'Google LLC') { throw 'Google signature verification failed.' }
-if ($match.Count -ne 1) { throw 'Unverified CLI build. Check plugin releases; do not bypass verification.' }
+if ($match.Count -ne 1) { throw 'Not in packaged verified builds. Check /agy-compat in a local full-access main session; do not edit the manifest.' }
 Write-Output "Recognized Windows x64 build: $($match[0].version)"

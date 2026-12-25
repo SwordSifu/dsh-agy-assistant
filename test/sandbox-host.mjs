@@ -7,7 +7,8 @@ import { join, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { confinedArgs } from './sandbox-adapter.mjs'
-import { run, turn } from '../cli.js'
+import { run, turn, verifiedBuild } from '../cli.js'
+import { createHash } from 'node:crypto'
 import { catalog, usage, defaultModel } from '../policy.js'
 import * as plugin from '@local/dsh-agy-assistant'
 
@@ -116,8 +117,10 @@ try {
   if(['--cli-version','--queries'].includes(process.argv[2])) {
     await unlink(inside)
     const version=await run(ctx.subprocess,root,['--version'],AbortSignal.timeout(18000),undefined,prepare)
-    assert.ok(version.trim()==='1.5.32','Unexpected or missing CLI version')
-    console.log('verified agy 1.5.32 --version OK')
+    const binary=await readFile(join(process.env.LOCALAPPDATA,'agy','bin','agy.exe'))
+    const expected=verifiedBuild(createHash('sha256').update(binary).digest('hex'),process.platform,process.arch)
+    assert.ok(expected && version.trim()===expected,'Unexpected or missing CLI version')
+    console.log('verified agy',expected,'--version OK')
     if(process.argv[2]==='--queries') {
       const query=args=>run(ctx.subprocess,root,args,AbortSignal.timeout(74000),undefined,prepare)
       const models=catalog(await query(['models']))

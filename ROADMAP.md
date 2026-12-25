@@ -4,6 +4,8 @@
 
 ## 接续点
 
+- [x] 0.8.0-rc.3（2026-12-25）：合入本地 rc.2 的 1.6.4 支持，保留 1.5.32。新增分级兼容和 `/agy-compat`。`test/compat-host.mjs` 仅在测试进程把当前构建当作未收录，实测签名、目录、额度及拒绝推理。`test/desktop.mjs --live-compat-two` **会真实外发、最多两次扣套餐，必须事先分别获得授权**；测试进程仅移除对 1.6.4 的内置识别，不改安装文件。实测 Helium High 两级通过，17792 + 15677 tokens。仅覆盖这一个真实构建，不代表未来版本通过。动态等级不写入发布清单。测试用 `AGY_TEST_SHA256` 仅影响签名测试，不是运行时授权。
+
 - [x] 0.8.0-dev.1（2026-12-24，基线 2308973）：`patch.js` 仅离线构建候选，不注册命令或工具。`preparePatch(root,{question,files:[name]},signal)` 从可信目录冻结单文件快照，生成带编号、摘要的消息；`patchSchema` 约束回复。接入时须在发送前调用 `recheck()`，不可把摘要当授权。`candidate({id:1,baseline,edits:[{start:1,before:['old'],after:['new']}]})` 按原始行号验证 1–16 处有序、不重叠的整行替换，交付前重读基线，返回统一补丁与原文、结果、补丁摘要。只在内存构造，不写原文件。拒绝 BOM、混合换行、删除文件及模型指定路径。
 - 验证：`node --test test/*.test.js` 与 Desktop Electron `--test --test-isolation=none` 均 87/87。六组独立临时副本通过 `git -c core.autocrlf=false apply` 检查、应用、结果字节及反向还原；本机默认开启自动转换时曾出现 LF 变 CRLF，后续验收必须对比落盘摘要。仅验证模拟输入，不代表已接通 CLI 或适用于有自定义过滤器的仓库。
 - [x] 0.8.0-dev.2（2026-12-24，2308973 + 本地 dev.1）：`prepareBatch(root,{question,files,create:[]},signal)` 至少一个已有文件，新增仅允许宿主预先指定、父目录存在且目标不存在的路径。合计最多 8 个编号（已有在前）、16 处操作。请求、回复、已变更文件结果合计分别限 24000 字节。`batchSchema` 对应 `{baseline,changes:[{id,edits},{id,lines}]}`，未变更的编号可省略；新文件固定 UTF-8 LF。`recheck()` 与 `candidate()` 互斥，每个批次只能尝试交付一次。复核所有基线、目录身份与目标空缺，任一失败不交付部分补丁。仅乐观检测，不提供文件锁、恶意竞态防护或交付后保证；应用前仍须复核。

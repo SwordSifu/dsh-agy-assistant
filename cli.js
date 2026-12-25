@@ -20,18 +20,23 @@ export const settings = JSON.stringify({
   permissions: { allow: [], ask: [], deny: deny.map(action => `${action}(*)`) },
 })
 const keep = new Set('systemroot windir homedrive homepath userprofile appdata localappdata username temp tmp path pathext comspec programdata programfiles processor_architecture'.split(' '))
-async function checkedBinary(signal) {
+async function binaryStamp(file) {
+  const s=await lstat(file,{bigint:true})
+  if(!s.isFile() || s.nlink!==1n || await realpath(file)!==file) throw new QueryError('queryBuild')
+  return [s.dev,s.ino,s.size,s.ctimeNs,s.mtimeNs].join(':')
+}
+export async function identifyBinary(signal) {
   if (process.platform !== 'win32' || process.arch !== 'x64' || !process.env.LOCALAPPDATA) throw Error('仅支持已验证的 Windows x64 agy 构建。')
   const file = join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
   const hash = createHash('sha256')
+  let stamp
   try {
+    stamp=await binaryStamp(file)
     for await (const chunk of createReadStream(file, { signal })) hash.update(chunk)
-  } catch { signal.throwIfAborted(); throw Error('无法读取官方 CLI，请检查本机 agy 安装。') }
-  if (!verifiedBuild(hash.digest('hex'), process.platform, process.arch)) {
-    const versions = builds.map(b => b.version).join('、')
-    throw Error(`agy 构建未验证，已停止。已支持版本：${versions}。请运行插件的 check-cli.ps1 检查签名与摘要，勿跳过验证。`)
-  }
-  return file
+    if(await binaryStamp(file)!==stamp)throw new QueryError('queryBuild')
+  } catch { signal.throwIfAborted(); throw new QueryError('queryBuild') }
+  const sha256=hash.digest('hex')
+  return {file,stamp,sha256,version:verifiedBuild(sha256,process.platform,process.arch)}
 }
 
 // Accept only the local CLI's known preference shapes, never merge user JSON into argv.
@@ -143,6 +148,8 @@ export function turn(model, cwd, message, onStep, onFailure, {research=false,onT
 
 // Only fixed codes and messages cross the process boundary, never raw CLI output.
 export const queryMessages = Object.freeze({
+  queryBuild:'CLI 构建未通过核验；请在本地完全访问主会话使用 /agy-compat 检查。',
+  queryLevel:'当前兼容等级不足，未发送材料。请使用 /agy-compat 查看晋级条件。',
   queryTimeout:'查询超时，请检查网络或代理后再试。',
   queryLogin:'登录状态无效，请在官方 agy CLI 重新登录。',
   queryDenied:'查询被拒绝，请检查会话权限、沙箱和账号访问权限。',
@@ -161,8 +168,8 @@ export function queryFailure(detail) {
   return new QueryError('queryFailed')
 }
 
-export async function run(sp, cwd, args, signal, protocol, prepare) {
-  try { return await launch(sp,cwd,args,signal,protocol,prepare) }
+export async function run(sp, cwd, args, signal, protocol, prepare, guard) {
+  try { return await launch(sp,cwd,args,signal,protocol,prepare,guard) }
   catch (error) {
     signal.throwIfAborted()
     if (!protocol && error?.name==='TimeoutError') throw new QueryError('queryTimeout')
@@ -171,14 +178,19 @@ export async function run(sp, cwd, args, signal, protocol, prepare) {
   }
 }
 
-async function launch(sp, cwd, args, signal, protocol, prepare) {
+async function launch(sp, cwd, args, signal, protocol, prepare, guard) {
   signal = AbortSignal.any([signal, AbortSignal.timeout(protocol ? deadlines(protocol.difficulty).processMs : queryMs)])
   signal.throwIfAborted()
-  const file = await checkedBinary(signal)
+  const binary = await identifyBinary(signal)
+  const {file}=binary
+  if(guard) guard(binary)
+  else if(!binary.version) throw new QueryError('queryBuild')
   await checkCustomizations()
   const env = Object.fromEntries(Object.keys(process.env).filter(k => !keep.has(k.toLowerCase())).map(k => [k, undefined]))
   signal.throwIfAborted()
   const argv = prepare ? await prepare([file, ...args], cwd, signal) : [file, ...args]
+  if(await binaryStamp(file)!==binary.stamp)throw new QueryError('queryBuild')
+  guard?.(binary)
   // Only the Desktop sandbox runner needs Electron in Node mode, never bare agy.
   if (prepare && process.versions.electron && argv[0] === process.execPath) env.ELECTRON_RUN_AS_NODE = '1'
   signal.throwIfAborted()
@@ -199,6 +211,8 @@ async function launch(sp, cwd, args, signal, protocol, prepare) {
           if (!job.stdin.writableEnded) {
             await protocol.beforeInput?.()
             await checkCustomizations()
+            if(await binaryStamp(file)!==binary.stamp)throw new QueryError('queryBuild')
+            guard?.(binary)
           }
           signal.throwIfAborted()
           protocol.line(line, data => job.stdin.end(data))

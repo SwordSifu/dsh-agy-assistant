@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-agy-assistant",
-  "version": "0.8.0-rc.1",
+  "version": "0.8.0-rc.3",
   "license": "SEE LICENSE IN LICENSE",
   "engines": { "dsh": "^0.3.0-rc.1" },
   "private": true,
@@ -9,7 +9,7 @@
   "type": "module",
   "description": "Antigravity engineering assistant with quota-aware background delegation for DSH Desktop",
   "exports": { ".": "./config.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
-  "files": ["index.js", "research.js", "patch.js", "config.js", "router.js", "provider.js", "statistics.js", "client.js", "cli.js", "builds.json", "check-cli.ps1", "policy.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE"],
+  "files": ["index.js", "research.js", "patch.js", "config.js", "router.js", "provider.js", "statistics.js", "client.js", "cli.js", "builds.json", "check-cli.ps1", "policy.js", "compat.js", "compat-command.js", "signature.js", "promotion.js", "evidence.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"] }
