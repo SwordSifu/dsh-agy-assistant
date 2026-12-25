@@ -1,8 +1,8 @@
-# Antigravity 工程助手 · 0.8.0-rc.3
+# Antigravity 工程助手 · 0.8.0
 
-[下载预发布包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0-rc.3/local-dsh-agy-assistant-0.8.0-rc.3.tgz) · 内置 Windows x64 agy 1.5.32 和 1.6.4 指定构建。CLI 更新后，在本地完全访问主会话输入 `/agy-compat` 检查兼容级别。检查本身不发起推理。参见[CLI 更新与诊断](#cli-更新与诊断)。
+[下载正式版](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0/local-dsh-agy-assistant-0.8.0.tgz) · 内置 Windows x64 agy 1.5.32 和 1.6.4 指定构建。CLI 更新后，在本地完全访问主会话输入 `/agy-compat` 检查兼容级别。检查本身不发起推理。参见[CLI 更新与诊断](#cli-更新与诊断)。
 
-### 预览候选补丁（预发布）
+### 预览候选补丁
 
 仅限「仅手动」模式、本地完全访问主会话和可信目录。在聊天输入框手工输入，例如：
 
@@ -14,7 +14,7 @@
 2. 仅当同意向 Google 发送要求、相对路径和已有文件全文并消耗套餐时，5 分钟内输入 `/agy-patch send 确认码`。确认码一次有效。放弃预览用 `/agy-patch cancel`；已启动的后台任务用 `agy_status` 查看、`agy_cancel` 取消。不能撤回已提交的材料或费用。
 3. 父会话收到未应用的 JSON 候选，包含变更清单、摘要和统一 Diff。补丁及上下文可能进入会话历史。回传含说明最多 12000 UTF-8 字节，超限整批拒绝，不截断、不重发。按不可信数据处理，应用前独立复核原文摘要、目标空缺与代码；不自动写入、运行或合入。
 
-为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案、只读研究和候选补丁助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.8.0-rc.3/ROADMAP.md)。
+为 Windows 版 DeepSeek Harness Desktop 增加独立的代码审查、方案、只读研究和候选补丁助手，不改变主模型。非 Google 或 DeepSeek 官方插件。参见[安装说明](#从-github-安装)和[路线图](https://github.com/SwordSifu/dsh-agy-assistant/blob/v0.8.0/ROADMAP.md)。
 
 **工作区自动委派默认关闭，升级不会扩大旧授权。** 在「插件 → Antigravity 工程助手 → 配置」选择自动模式（节约、均衡或性能优先），填入本地工作区绝对路径，勾选「也允许在『工作区内修改』模式自动委派」，确认向 Google 外发并保存。当前会话目录和沙箱根目录都必须与授权路径匹配。修改路径或切换到非自动模式时，配置页会取消此勾选。
 
@@ -61,7 +61,7 @@
 
 1. 适用于 Windows x64 的 DSH Desktop（受限模式实测 `0.3.0-rc.5`），不支持普通 `dsh web`。使用本地标准会话。先确认官方 Antigravity CLI 已登录，`agy models` 和 `agy usage --json` 正常。
 2. 仅使用 `%LOCALAPPDATA%\agy\bin\agy.exe` 的官方 CLI，不支持链接或自定义工具配置。不要编辑摘要清单或为此降级 CLI。
-3. 下载 [rc.3 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0-rc.3/local-dsh-agy-assistant-0.8.0-rc.3.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.8.0-rc.3.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
+3. 下载 [v0.8.0 安装包](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0/local-dsh-agy-assistant-0.8.0.tgz) 或 [源码 ZIP](https://github.com/SwordSifu/dsh-agy-assistant/archive/refs/tags/v0.8.0.zip)，解压到固定目录。在桌面端「插件 → 添加插件」选择含 `package.json` 的目录并启用。无需编译。包名 `@local/dsh-agy-assistant`，未发布到 npm；不要与同名本地副本同时加载。
 4. 先在标准会话中查询 `agy_models` 和 `agy_usage`。本版默认 Helium High。2026-12-19 已在临时工作区实测该模型的单轮代码审查；独立权限测试中，读取父目录标记、写入测试文件和执行回显命令均被 CLI 明确拒绝。仅覆盖该构建与上述操作。
 
 ## CLI 更新与诊断
