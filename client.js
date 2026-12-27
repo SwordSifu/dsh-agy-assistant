@@ -289,6 +289,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
+      // Cordis 0.4 normalizes this to remote:commands; DSH 0.3 needs the dotted key.
       inject: ['slots', 'locale', 'remote', 'remote.commands'],
       editor: { defaults, plan, save, queryQuota, parseBalances, currentSession },
       apply(ctx) {

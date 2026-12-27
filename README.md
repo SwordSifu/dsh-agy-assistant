@@ -2,6 +2,8 @@
 
 [下载正式版](https://github.com/SwordSifu/dsh-agy-assistant/releases/download/v0.8.0/local-dsh-agy-assistant-0.8.0.tgz) · 内置 Windows x64 agy 1.5.32 和 1.6.4 指定构建。CLI 更新后，在本地完全访问主会话输入 `/agy-compat` 检查兼容级别。检查本身不发起推理。参见[CLI 更新与诊断](#cli-更新与诊断)。
 
+**DSH 0.4.0-rc.1**：请使用当前分支构建的安装包，不要使用上面的 0.8.0 旧包。保留对 0.3 的支持。自动模式仍严格匹配会话当前的本机目录，不会自动授权同一工作区环境中的其他目录。可在 Git Bash 中用 `bash test/package-check.sh` 检查当前 Desktop 的版本门禁、设置页依赖与离线委派。
+
 ### 预览候选补丁
 
 仅限「仅手动」模式、本地完全访问主会话和可信目录。在聊天输入框手工输入，例如：

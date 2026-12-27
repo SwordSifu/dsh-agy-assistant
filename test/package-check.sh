@@ -30,7 +30,28 @@ let registration
 globalThis.window={__ModuleLoader__:{load(entry){registration=entry}}}
 await import(manifest.name+'/client')
 assert.equal(typeof registration.factory,'function')
-assert.ok(req('@deepseek-ai/cordis').Context)
+const { evaluatePluginCompatibility: check, getDshRuntimeVersion } = req('@deepseek-ai/dsh-app-boot')
+const runtime = getDshRuntimeVersion()
+assert.equal(check(manifest), undefined)
+for (const version of ['0.3.0-rc.5','0.4.0-rc.1']) assert.equal(check(manifest,{},version),undefined)
+for (const version of ['0.4.0-alpha.3','0.5.0']) assert.ok(check(manifest,{},version)?.requirements['engines.dsh'])
+// Real Cordis dependency resolution, synthetic slot and locale services; no browser required.
+const {Context}=req('@deepseek-ai/cordis')
+const ctx=new Context()
+let slot
+try {
+  ctx.provide('locale',{register(){return ()=>{}}})
+  ctx.provide('slots',{
+    inject(name, install){assert.equal(name,'plugins.row.config');ctx.effect(install)},
+    register(meta){slot=meta.key;return ()=>{slot=undefined}},
+  })
+  ctx.provide('remote',{})
+  ctx.provide(runtime.startsWith('0.3.')?'remote.commands':'remote:commands',{})
+  await ctx.plugin(registration.factory(()=>({Component:class {}})))
+  assert.equal(slot,manifest.name+'#local-agy-assistant')
+} finally {await ctx.fiber.dispose()}
+assert.equal(slot,undefined)
+console.log(runtime,'engine gate and Cordis settings lifecycle OK')
 console.log(manifest.version,names.length,'packed files, Desktop entries and defaults OK')
 JS
 # Add the test harness only AFTER verifying both standalone package entry points.
